@@ -110,15 +110,6 @@ apt-get "${APT_RETRY_OPTIONS[@]}" update
 # Installing PHP alone leaves vulnerable packages from the pinned Ubuntu base
 # untouched. Refresh all installed packages before producing runtime images.
 apt-get "${APT_RETRY_OPTIONS[@]}" upgrade -y --no-install-recommends
-for package_minimum in 'libc6 2.39-0ubuntu8.12' 'libc-bin 2.39-0ubuntu8.12' 'libpcre2-8-0 10.42-4ubuntu2.2'; do
-    read -r package minimum <<< "${package_minimum}"
-    installed="$(dpkg-query -W -f='${Version}' "${package}")"
-    if ! dpkg --compare-versions "${installed}" ge "${minimum}"; then
-        echo "${package} ${installed} is below required security version ${minimum}." >&2
-        exit 1
-    fi
-done
-
 apt-get install -y --no-install-recommends \
     "php${PHP_VERSION}-cli" \
     "php${PHP_VERSION}-curl" \
@@ -126,6 +117,28 @@ apt-get install -y --no-install-recommends \
     "php${PHP_VERSION}-sockets" \
     "php${PHP_VERSION}-sqlite3" \
     "php${PHP_VERSION}-xml"
+
+# Check the final installed packages, including dependencies first pulled in by PHP.
+security_floors=(
+    'libc6 2.39-0ubuntu8.12'
+    'libc-bin 2.39-0ubuntu8.12'
+    'libpcre2-8-0 10.42-4ubuntu2.2'
+    'libgssapi-krb5-2 1.20.1-6ubuntu2.12'
+    'libk5crypto3 1.20.1-6ubuntu2.12'
+    'libkrb5-3 1.20.1-6ubuntu2.12'
+    'libkrb5support0 1.20.1-6ubuntu2.12'
+    'libsasl2-2 2.1.28+dfsg1-5ubuntu3.2'
+    'libsasl2-modules-db 2.1.28+dfsg1-5ubuntu3.2'
+    'libicu74 74.2-1ubuntu3.2'
+)
+for package_minimum in "${security_floors[@]}"; do
+    read -r package minimum <<< "${package_minimum}"
+    installed="$(dpkg-query -W -f='${Version}' "${package}")"
+    if ! dpkg --compare-versions "${installed}" ge "${minimum}"; then
+        echo "${package} ${installed} is below required security version ${minimum}." >&2
+        exit 1
+    fi
+done
 
 # PHP's 2026-10-21 security release fixes CVE-2026-109618/109619.
 # https://www.php.net/releases/8_4_27.php

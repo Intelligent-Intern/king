@@ -177,6 +177,7 @@ for ((i = 0; i < SCAN_COUNT; i++)); do
     docker run "${TRIVY_DOCKER_RUN_ARGS[@]}" "${SCANNER_IMAGE}" image \
         --quiet \
         --format json \
+        --image-src remote \
         --scanners vuln \
         --pkg-types os,library \
         --platform "${PLATFORM}" \
@@ -204,10 +205,13 @@ for ((i = 0; i < SCAN_COUNT; i++)); do
             | unique
             | sort_by(.package, .installed_version, (.fixed_target_version // ""), .severity);
 
-        . as $scan
+        if any(.Results[]?; .Class == "os-pkgs" and .Type == "ubuntu") then .
+        else error("Missing Ubuntu package scan for " + $image + " " + $platform) end
+        | . as $scan
         | {
             image: $image,
             platform: $platform,
+            fixable_count: ([$scan.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") != "")] | length),
             cves: [
                 $cves[]
                 | {
