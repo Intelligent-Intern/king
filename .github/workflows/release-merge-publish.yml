@@ -349,6 +349,8 @@ jobs:
       - resolve-release-merge
       - build-release-packages
       - build-release-pie-source
+      - dockerhub-runtime-release
+      - docker-build-and-push
     if: needs.resolve-release-merge.outputs.is-merge-to-main == 'true' && needs.resolve-release-merge.outputs.should-publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -502,7 +504,6 @@ jobs:
       - resolve-release-merge
       - build-release-packages
       - ensure-php-base-images
-      - publish-release
     if: needs.resolve-release-merge.outputs.is-merge-to-main == 'true' && needs.resolve-release-merge.outputs.should-publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -627,6 +628,8 @@ jobs:
       - name: Enforce Docker Hub runtime CVE gate
         run: |
           set -euo pipefail
+          jq -e '(.inventories | length) == 2 and all(.inventories[]; .fixable_count == 0)' \
+            "${{ steps.dockerhub-cve-inventory.outputs.inventory_path }}"
           ./infra/scripts/check-release-cve-gate.sh \
             --inventory "${{ steps.dockerhub-cve-inventory.outputs.inventory_path }}" \
             --require-clear-cves "CVE-2025-45582,CVE-2024-56433,CVE-2024-2236"
