@@ -8,7 +8,7 @@ if (!king_pqc_xwing_available()) die('skip pinned BoringSSL provider unavailable
 --FILE--
 <?php
 $p = (new ReflectionFunction('king_pqc_mlkem_decapsulate'))->getParameters()[1];
-var_dump(count($p->getAttributes('SensitiveParameter')) === 1);
+var_dump(count($p->getAttributes('SensitiveParameter')) === (PHP_VERSION_ID >= 80200 ? 1 : 0));
 foreach ([768, 1024] as $level) {
     $keys = king_pqc_mlkem_keypair($level);
     $enc = king_pqc_mlkem_encapsulate($level, $keys['public_key']);

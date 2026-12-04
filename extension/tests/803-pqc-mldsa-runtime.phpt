@@ -8,7 +8,7 @@ if (!king_pqc_xwing_available()) die('skip pinned BoringSSL provider unavailable
 --FILE--
 <?php
 $p = (new ReflectionFunction('king_pqc_mldsa_sign'))->getParameters()[1];
-var_dump(count($p->getAttributes('SensitiveParameter')) === 1);
+var_dump(count($p->getAttributes('SensitiveParameter')) === (PHP_VERSION_ID >= 80200 ? 1 : 0));
 foreach ([44, 65, 87] as $level) {
     $keys = king_pqc_mldsa_keypair($level);
     $sig = king_pqc_mldsa_sign($level, $keys['private_seed'], "message\0binary", 'king-test');

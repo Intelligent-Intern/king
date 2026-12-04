@@ -10,7 +10,7 @@ if (!king_pqc_xwing_available()) die('skip pinned BoringSSL provider unavailable
 $c = king_pqc_capabilities();
 var_dump($c['provider'] === 'boringssl' && $c['xwing'] && $c['mlkem768'] && $c['mlkem1024'] && $c['mldsa44'] && $c['mldsa65'] && $c['mldsa87']);
 $param = (new ReflectionFunction('king_pqc_xwing_decapsulate'))->getParameters()[0];
-var_dump(count($param->getAttributes('SensitiveParameter')) === 1);
+var_dump(count($param->getAttributes('SensitiveParameter')) === (PHP_VERSION_ID >= 80200 ? 1 : 0));
 $keys = king_pqc_xwing_keypair();
 $enc = king_pqc_xwing_encapsulate($keys['public_key']);
 $secret = king_pqc_xwing_decapsulate($keys['private_key'], $enc['ciphertext']);

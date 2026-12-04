@@ -424,6 +424,12 @@ function read_parameter_counts(array $tokens, int $openParenIndex): array
             continue;
         }
 
+        // PHP tokenizes the opening #[ together, and the closing ] separately.
+        if ($token[0] === T_ATTRIBUTE) {
+            $nestedDepth++;
+            continue;
+        }
+
         if ($nestedDepth === 0 && $token[0] === T_VARIABLE) {
             $hasVariable = true;
         }
