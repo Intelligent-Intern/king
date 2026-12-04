@@ -163,7 +163,14 @@ static zend_result king_http3_listener_tick(king_server_http3_runtime_t *runtime
     if (can_dispatch && !TAILQ_EMPTY(&runtime->ready_connections)) timeout = 0;
     zend_long tick = MIN(king_server_http3_lsquic_poll_timeout_ms(runtime, timeout), timeout);
     king_server_http3_lsquic_stream_state_t *oldest = TAILQ_FIRST(&runtime->waiting_streams);
-    if (pool && oldest) tick = MIN(tick, MAX(0, oldest->queue_deadline - king_server_http3_now_ms()));
+    /* Both queues are ordered by absolute deadline. Sample the clock once
+     * so rounding at the boundary can never produce a negative poll timeout. */
+    king_server_http3_lsquic_stream_state_t *reading = TAILQ_FIRST(&runtime->reading_streams);
+    if ((pool && oldest) || reading) {
+        int64_t now = king_server_http3_now_ms();
+        if (pool && oldest) tick = MIN(tick, MAX(0, oldest->queue_deadline - now));
+        if (reading) tick = MIN(tick, MAX(0, reading->read_deadline - now));
+    }
     struct pollfd fds[1 + KING_HTTP3_MAX_WORKERS + 1 + KING_TCP_PEERS];
     fds[0] = (struct pollfd){ .fd = runtime->socket_fd,
         .events = POLLIN | (runtime->lsquic_write_blocked ? POLLOUT : 0) };
@@ -185,6 +192,12 @@ static zend_result king_http3_listener_tick(king_server_http3_runtime_t *runtime
     if (rc < 0 || (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
         king_server_local_set_errorf("%s() UDP socket poll failed", name);
         return FAILURE;
+    }
+    if (!TAILQ_EMPTY(&runtime->reading_streams)) {
+        int64_t now = king_server_http3_now_ms();
+        while ((reading = TAILQ_FIRST(&runtime->reading_streams)) && reading->read_deadline <= now) {
+            king_http3_expire_read(reading);
+        }
     }
     if (runtime->tcp && !king_tcp_service(runtime->tcp, fds + base)) return FAILURE;
     if (fds[0].revents & POLLOUT) runtime->lsquic_write_blocked = false;

@@ -65,13 +65,13 @@ handled by the release scripts under [`infra/scripts/`](./infra/scripts/).
 
 ### Bundled PHP runtime images
 
-Docker Hub's `intelligentintern/king:v1.2.0` bundles the native HTTP/3 listener and hybrid TLS key-exchange policy with PHP for amd64 and arm64. See the
+Docker Hub's `intelligentintern/king:v1.2.1` bundles the native HTTP/3 listener and hybrid TLS key-exchange policy with PHP for amd64 and arm64. See the
 [Docker Hub usage and migration notes](docs/dockerhub.md). Pull the new image
 and recreate existing containers to load the updated extension.
 
 ```bash
-docker pull intelligentintern/king:v1.2.0
-docker run --rm intelligentintern/king:v1.2.0 php -r 'echo PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
+docker pull intelligentintern/king:v1.2.1
+docker run --rm intelligentintern/king:v1.2.1 php -r 'echo PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
 ```
 
 `ghcr.io/intelligent-intern/king:php8.4` bundles PHP and the King extension;

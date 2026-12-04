@@ -414,6 +414,16 @@ zend_result king_server_websocket_upgrade_session(
             return FAILURE;
         }
 
+#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+        int no_sigpipe = 1;
+        if (setsockopt(websocket_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) < 0) {
+            close(websocket_fd);
+            king_ws_state_free(state);
+            zend_string_release(authority);
+            king_server_control_set_errorf("%s() could not configure the WebSocket socket.", function_name);
+            return FAILURE;
+        }
+#endif
         transport_stream = php_stream_sock_open_from_socket(websocket_fd, NULL);
         if (transport_stream == NULL) {
             close(websocket_fd);

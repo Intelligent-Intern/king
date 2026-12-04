@@ -112,3 +112,11 @@ $server->broadcast(json_encode([
 
 $server->stop();
 ```
+
+Both broadcast methods try every accepted socket before waiting for writable
+recipients. Short writes share one 20 ms retry window per broadcast. At most
+128 unfinished writes and 16 MiB of remaining wire data enter the retry set.
+King reuses the same payload throughout the call and disconnects a recipient
+whose frame cannot finish within those bounds. A subsequent frame therefore
+cannot follow an incomplete frame on the same connection. Return from the call
+does not acknowledge receipt by the remote application.

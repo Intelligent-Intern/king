@@ -152,7 +152,7 @@ static void king_websocket_apply_timeout(
 }
 
 static void king_websocket_mark_transport_closed(king_ws_state *state);
-static void king_websocket_mark_transport_aborted(king_ws_state *state);
+void king_websocket_mark_transport_aborted(king_ws_state *state);
 
 static zend_result king_websocket_write_all(
     king_ws_state *state,
@@ -281,23 +281,7 @@ static zend_result king_websocket_send_frame(
 
     mask_outgoing = !state->server_endpoint;
 
-    header[header_len++] = (unsigned char) (0x80 | (opcode & 0x0f));
-    if (payload_len <= 125) {
-        header[header_len++] = (unsigned char) ((mask_outgoing ? 0x80 : 0x00) | payload_len);
-    } else if (payload_len <= 0xffff) {
-        header[header_len++] = (unsigned char) ((mask_outgoing ? 0x80 : 0x00) | 126);
-        header[header_len++] = (unsigned char) ((payload_len >> 8) & 0xff);
-        header[header_len++] = (unsigned char) (payload_len & 0xff);
-    } else {
-        uint64_t extended_len = (uint64_t) payload_len;
-
-        header[header_len++] = (unsigned char) ((mask_outgoing ? 0x80 : 0x00) | 127);
-        for (i = 0; i < 8; ++i) {
-            header[header_len++] = (unsigned char) (
-                (extended_len >> ((7 - i) * 8)) & 0xff
-            );
-        }
-    }
+    header_len = king_websocket_frame_header(header, opcode, payload_len, mask_outgoing);
 
     if (mask_outgoing) {
         mask_seed =
@@ -393,7 +377,7 @@ static void king_websocket_mark_transport_closed(king_ws_state *state)
     state->closed = true;
 }
 
-static void king_websocket_mark_transport_aborted(king_ws_state *state)
+void king_websocket_mark_transport_aborted(king_ws_state *state)
 {
     if (state->last_close_reason != NULL) {
         zend_string_release(state->last_close_reason);

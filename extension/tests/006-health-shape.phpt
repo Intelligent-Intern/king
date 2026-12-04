@@ -42,7 +42,7 @@ array(10) {
 }
 string(2) "ok"
 string(2) "v1"
-string(5) "1.2.0"
+string(5) "1.2.1"
 bool(true)
 bool(true)
 bool(true)

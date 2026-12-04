@@ -8,6 +8,31 @@
 
 typedef struct _king_ws_server_object king_ws_server_object;
 
+static inline size_t king_websocket_frame_header(unsigned char *header, unsigned char opcode,
+    size_t payload_len, bool mask_outgoing)
+{
+    size_t header_len = 0;
+    header[header_len++] = (unsigned char) (0x80 | (opcode & 0x0f));
+    if (payload_len <= 125) {
+        header[header_len++] = (unsigned char) ((mask_outgoing ? 0x80 : 0x00) | payload_len);
+    } else if (payload_len <= 0xffff) {
+        header[header_len++] = (unsigned char) ((mask_outgoing ? 0x80 : 0x00) | 126);
+        header[header_len++] = (unsigned char) ((payload_len >> 8) & 0xff);
+        header[header_len++] = (unsigned char) (payload_len & 0xff);
+    } else {
+        uint64_t extended_len = (uint64_t) payload_len;
+
+        header[header_len++] = (unsigned char) ((mask_outgoing ? 0x80 : 0x00) | 127);
+        for (size_t i = 0; i < 8; ++i) {
+            header[header_len++] = (unsigned char) (
+                (extended_len >> ((7 - i) * 8)) & 0xff
+            );
+        }
+    }
+
+    return header_len;
+}
+
 typedef enum _king_ws_connection_state {
     KING_WS_STATE_CONNECTING = 0,
     KING_WS_STATE_OPEN = 1,
@@ -203,6 +228,7 @@ void king_ws_server_registry_detach(
     king_ws_server_object *server,
     king_ws_state *state
 );
+void king_websocket_mark_transport_aborted(king_ws_state *state);
 void king_ws_state_free(king_ws_state *state);
 
 #endif // KING_CLIENT_WEBSOCKET_H
