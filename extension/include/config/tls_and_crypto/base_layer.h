@@ -16,6 +16,16 @@
 #include "php.h"
 #include <stdbool.h>
 
+typedef enum {
+    KG_SERVER_PQC_INVALID,
+    KG_SERVER_PQC_DISABLED,
+    KG_SERVER_PQC_PREFERRED,
+    KG_SERVER_PQC_REQUIRED
+} kg_server_pqc_policy;
+
+kg_server_pqc_policy kg_server_pqc_parse(const zend_string *value);
+const char *kg_server_pqc_name(kg_server_pqc_policy policy);
+
 typedef struct _kg_tls_and_crypto_config_t {
     /* --- Transport Layer Encryption (TLS for QUIC & TCP) --- */
     bool tls_verify_peer;
@@ -29,6 +39,7 @@ typedef struct _kg_tls_and_crypto_config_t {
     char *tls_ciphers_tls13; /* For QUIC and modern TCP. */
     char *tls_ciphers_tls12; /* For TCP and HTTP/2 compatibility. */
     char *tls_curves;
+    kg_server_pqc_policy server_pqc_policy;
 
     /* -- Session & Handshake Tuning -- */
     zend_long tls_session_ticket_lifetime_sec;

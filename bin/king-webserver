@@ -1,0 +1,65 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+use King\Config;
+
+$listener = null;
+try {
+    if ($argc < 5 || $argc > 6) {
+        throw new InvalidArgumentException('Usage: king-webserver BIND_IP PORT SERVER_NAME HANDLER.php [CONFIG.php]');
+    }
+    [, $ip, $port, $name, $handler] = $argv;
+    if (!filter_var($ip, FILTER_VALIDATE_IP) || !preg_match('/^[0-9]{1,5}$/D', $port) || (int)$port < 1 || (int)$port > 65535 ||
+        !filter_var($name, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+        throw new InvalidArgumentException('Provide a numeric bind address, a port from 1 to 65535 and a TLS server name.');
+    }
+    $port = (int)$port;
+    $config = $argc === 6 ? require $argv[5] : new Config();
+    if (is_array($config)) $config = new Config($config);
+    if (!$config instanceof Config) throw new InvalidArgumentException('The configuration file must return a King\\Config or an array of King options.');
+    $metricsSocket = getenv('KING_SERVER_METRICS_SOCKET');
+    $snapshotRequested = false;
+    $running = true;
+    pcntl_async_signals(true);
+    $stop = static function () use (&$running) { $running = false; };
+    pcntl_signal(SIGTERM, $stop);
+    pcntl_signal(SIGINT, $stop);
+    if ($metricsSocket !== false && $metricsSocket !== '') {
+        pcntl_signal(SIGUSR1, static function () use (&$snapshotRequested) { $snapshotRequested = true; });
+    }
+
+    $listener = king_http3_server_open($ip, $port, $config, $name);
+    if (!$listener || !king_http3_server_start_workers($listener, $handler)) {
+        throw new RuntimeException(king_get_last_error());
+    }
+    if ($running) {
+        fwrite(STDOUT, "READY\n");
+        fflush(STDOUT);
+    }
+    while ($running) {
+        if ($snapshotRequested) {
+            $snapshotRequested = false;
+            // An operator-owned local datagram receiver. A missing or full
+            // receiver can drop a snapshot without stalling the network loop.
+            $out = @stream_socket_client('udg://' . $metricsSocket, $errno, $error, 0);
+            if ($out) {
+                stream_set_blocking($out, false);
+                $snapshot = [];
+                foreach (king_telemetry_get_metrics() as $key => $metric) {
+                    if (str_starts_with($key, 'king.server.')) $snapshot[$key] = $metric['value'];
+                }
+                $payload = json_encode($snapshot, JSON_THROW_ON_ERROR);
+                if (strlen($payload) <= 65507) @fwrite($out, $payload);
+                fclose($out);
+            }
+        }
+        if (!king_http3_server_poll($listener, null, 250)) throw new RuntimeException(king_get_last_error());
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'king-webserver: ' . $e->getMessage() . "\n");
+    $exitCode = 1;
+} finally {
+    if ($listener) king_http3_server_close($listener);
+}
+exit($exitCode ?? 0);

@@ -23,6 +23,13 @@ static zend_result king_server_http3_parse_options(
     options->timeout_ms = connect_timeout_ms > KING_SERVER_HTTP3_DEFAULT_TIMEOUT_MS
         ? connect_timeout_ms
         : KING_SERVER_HTTP3_DEFAULT_TIMEOUT_MS;
+    options->pqc_policy = king_tls_and_crypto_config.server_pqc_policy;
+    options->classical_groups = king_tls_and_crypto_config.tls_curves;
+    options->enable_h1 = king_tcp_transport_config.server_http1_fallback;
+    options->enable_h2 = king_tcp_transport_config.server_http2_fallback;
+    options->enable_tcp = king_tcp_transport_config.enable;
+    options->allow_h2 = king_http2_config.enable;
+    options->advertise_h3 = king_app_protocols_config.http_advertise_h3_alt_svc;
     options->tls_default_cert_file = king_tls_and_crypto_config.tls_default_cert_file;
     options->tls_default_key_file = king_tls_and_crypto_config.tls_default_key_file;
     options->quic_cc_algorithm = king_quic_transport_config.cc_algorithm;
@@ -75,6 +82,13 @@ static zend_result king_server_http3_parse_options(
         options->timeout_ms = connect_timeout_ms > KING_SERVER_HTTP3_DEFAULT_TIMEOUT_MS
             ? connect_timeout_ms
             : KING_SERVER_HTTP3_DEFAULT_TIMEOUT_MS;
+        options->pqc_policy = cfg->tls.server_pqc_policy;
+        options->classical_groups = cfg->tls.tls_curves;
+        options->enable_h1 = cfg->tcp.server_http1_fallback;
+        options->enable_h2 = cfg->tcp.server_http2_fallback;
+        options->enable_tcp = cfg->tcp.enable;
+        options->allow_h2 = cfg->http2.enable;
+        options->advertise_h3 = cfg->app_protocols.http_advertise_h3_alt_svc;
         options->tls_default_cert_file = cfg->tls.tls_default_cert_file;
         options->tls_default_key_file = cfg->tls.tls_default_key_file;
         options->quic_cc_algorithm = cfg->quic.cc_algorithm;
@@ -102,6 +116,16 @@ static zend_result king_server_http3_parse_options(
         options->quic_dgram_recv_queue_len = cfg->quic.dgram_recv_queue_len;
         options->quic_dgram_send_queue_len = cfg->quic.dgram_send_queue_len;
     }
+
+#ifndef KING_HTTP3_BACKEND_LSQUIC
+    if (options->pqc_policy == KG_SERVER_PQC_REQUIRED) {
+        king_server_local_set_errorf(
+            "%s() requires an LSQUIC-enabled server with hybrid TLS for the required PQC policy.",
+            function_name
+        );
+        return FAILURE;
+    }
+#endif
 
     if (options->tls_default_cert_file == NULL || options->tls_default_cert_file[0] == '\0') {
         king_server_local_set_errorf(
@@ -140,6 +164,10 @@ static zend_result king_server_http3_parse_options(
     return SUCCESS;
 }
 
+#if defined(KING_HTTP3_BACKEND_LSQUIC)
+static void king_server_http3_free_stream_state(king_server_http3_lsquic_stream_state_t *state);
+#endif
+
 static void king_server_http3_runtime_destroy(king_server_http3_runtime_t *runtime)
 {
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
@@ -164,7 +192,7 @@ static void king_server_http3_runtime_destroy(king_server_http3_runtime_t *runti
         }
 
         if (runtime->lsquic_stream_state != NULL) {
-            efree(runtime->lsquic_stream_state);
+            king_server_http3_free_stream_state(runtime->lsquic_stream_state);
         }
 
         runtime->lsquic_engine = NULL;
@@ -181,12 +209,12 @@ static void king_server_http3_runtime_destroy(king_server_http3_runtime_t *runti
     }
 }
 
-static zend_long king_server_http3_now_ms(void)
+static int64_t king_server_http3_now_ms(void)
 {
     struct timespec ts;
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (zend_long) (ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static zend_result king_server_http3_make_socket_nonblocking(int socket_fd)
@@ -321,7 +349,17 @@ static zend_result king_server_http3_open_listener_socket(
             continue;
         }
 
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
+#if defined(KING_HTTP3_BACKEND_LSQUIC)
+        if (runtime->persistent && fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+            close(fd);
+            fd = -1;
+            continue;
+        }
+        if (!runtime->persistent)
+#endif
+        {
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval));
+        }
 
         if (bind(fd, cursor->ai_addr, cursor->ai_addrlen) == 0) {
             break;

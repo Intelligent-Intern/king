@@ -34,7 +34,7 @@ PHP_FUNCTION(king_http3_server_listen_once)
 
     memset(&runtime, 0, sizeof(runtime));
     runtime.socket_fd = -1;
-    request_state.headers_initialized = false;
+    memset(&request_state, 0, sizeof(request_state));
     memset(&response_state, 0, sizeof(response_state));
     memset(&options, 0, sizeof(options));
     ZVAL_UNDEF(&request);
@@ -103,9 +103,9 @@ cleanup:
         }
     }
 
-    if (request_state.headers_initialized) {
-        king_server_http3_request_state_dtor(&request_state);
-    }
+    /* Building the PHP request transfers ownership of headers and clears
+     * headers_initialized. The other fields still belong to request_state. */
+    king_server_http3_request_state_dtor(&request_state);
 
     if (response_state.initialized) {
         king_server_http3_response_state_dtor(&response_state);

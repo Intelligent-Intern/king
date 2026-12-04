@@ -34,6 +34,14 @@ If you do not have a Hetzner account yet, it is time to fix that. Use the
 [Hetzner Cloud referral link](https://hetzner.cloud/?ref=VYfKUSIni63u) and you
 help support the live infrastructure tests that keep King honest.
 
+## Live demo: motorway traffic control
+
+Watch vehicles respond to lane closures and queues on a shared simulation. King streams IIBIN updates to browser viewers over WebSocket. [Open the live motorway](https://benchmark.debugteam.de/) · [Watch the walkthrough on YouTube](https://youtu.be/E2VtDT7-oh8).
+
+[![Watch PHP used as a backend for traffic jam control](https://i.ytimg.com/vi/E2VtDT7-oh8/hqdefault.jpg)](https://youtu.be/E2VtDT7-oh8)
+
+On the separate Chirper database workload, King served **7,494 requests/s** over HTTP/3 when the server and PostgreSQL shared one logical CPU, and **18,470 requests/s** with one CPU for King and four for PostgreSQL. The benchmark-specific PostgreSQL extension encoded the response as IIBIN. Medians are from six runs on an i9-13900HX using the development build preceding v1.2.0. [Workload and reference measurements](docs/chirper-benchmark.md).
+
 ## How To Install And Run It
 
 For a repository-local build:
@@ -57,14 +65,13 @@ handled by the release scripts under [`infra/scripts/`](./infra/scripts/).
 
 ### Bundled PHP runtime images
 
-Docker Hub's `intelligentintern/king:v1.1.0` preserves full OTLP metric precision, including Unix timestamps recorded as
-gauges, with PHP 8.5.12 for amd64/arm64. See the
+Docker Hub's `intelligentintern/king:v1.2.0` bundles the native HTTP/3 listener and hybrid TLS key-exchange policy with PHP for amd64 and arm64. See the
 [Docker Hub usage and migration notes](docs/dockerhub.md). Pull the new image
 and recreate existing containers to load the updated extension.
 
 ```bash
-docker pull intelligentintern/king:v1.1.0
-docker run --rm intelligentintern/king:v1.1.0 php -r 'echo PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
+docker pull intelligentintern/king:v1.2.0
+docker run --rm intelligentintern/king:v1.2.0 php -r 'echo PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
 ```
 
 `ghcr.io/intelligent-intern/king:php8.4` bundles PHP and the King extension;
@@ -113,128 +120,9 @@ containers to use it.
 
 ## Small But Oho
 
-One good first King application is this:
+An upload handler on node A can notify a WebSocket subscriber on node B after King has stored the object. The optional [bucket watch adapter](userland/bucket-watch/README.md) combines King's native filesystem writes and WebSocket handles with a shared PostgreSQL journal. Applications supply their existing authorization for each tenant and bucket.
 
-- clients subscribe over WebSocket to `/watch?bucket=inbox`
-- an uploader sends `POST /upload?bucket=inbox&object=example.txt`
-- the application stores the file in the object store
-- every subscriber for that bucket immediately gets a realtime notification
-
-The event looks like this:
-
-```json
-{
-  "event": "object.available",
-  "bucket": "inbox",
-  "object_id": "example.txt",
-  "content_type": "text/plain",
-  "size": 1234
-}
-```
-
-The important point is that the durable write and the realtime fanout happen in
-the same native runtime. The object lands in King storage, and the same PHP
-process can immediately push the event over live WebSocket handles without
-handing the work to a sidecar or an external glue service.
-
-The bucket-subscription registry in this example is intentionally
-application-managed and process-local. King already gives you the real object
-store and WebSocket runtime needed for it, but it does not currently expose a built-in distributed bucket-watch API. For the same reason, this README example
-stays single-node on purpose instead of pretending the current router or
-load-balancer control-plane layer is already a verified WebSocket forwarding
-dataplane.
-
-The core shape looks like this. It keeps WebSocket handling procedural while
-using the `King\ObjectStore` OO facade for durable writes:
-
-```php
-<?php
-
-use King\ObjectStore;
-
-$subscribers = [];
-
-function king_example_bucket_from_request(array $request): string
-{
-    $query = [];
-    parse_str((string) parse_url($request['uri'] ?? '/', PHP_URL_QUERY), $query);
-
-    return (string) ($query['bucket'] ?? 'inbox');
-}
-
-function king_example_object_from_request(array $request): string
-{
-    $query = [];
-    parse_str((string) parse_url($request['uri'] ?? '/', PHP_URL_QUERY), $query);
-
-    return (string) ($query['object'] ?? 'upload.bin');
-}
-
-function king_example_publish(array &$subscribers, string $bucket, array $event): void
-{
-    $payload = json_encode($event, JSON_UNESCAPED_SLASHES);
-
-    foreach ($subscribers[$bucket] ?? [] as $index => $websocket) {
-        if (!is_resource($websocket) || !king_websocket_send($websocket, $payload)) {
-            unset($subscribers[$bucket][$index]);
-        }
-    }
-}
-
-ObjectStore::init([
-    'primary_backend' => 'local_fs',
-    'storage_root_path' => __DIR__ . '/storage',
-    'max_storage_size_bytes' => 50 * 1024 * 1024,
-]);
-
-$watchHandler = static function (array $request) use (&$subscribers): array {
-    $bucket = king_example_bucket_from_request($request);
-    $websocket = king_server_upgrade_to_websocket($request['session'], $request['stream_id']);
-
-    if (!is_resource($websocket)) {
-        return ['status' => 400, 'body' => 'websocket upgrade failed'];
-    }
-
-    $subscribers[$bucket][] = $websocket;
-    king_websocket_send($websocket, json_encode([
-        'event' => 'subscribed',
-        'bucket' => $bucket,
-    ], JSON_UNESCAPED_SLASHES));
-
-    return ['status' => 101, 'headers' => [], 'body' => ''];
-};
-
-$uploadHandler = static function (array $request) use (&$subscribers): array {
-    $bucket = king_example_bucket_from_request($request);
-    $objectId = king_example_object_from_request($request);
-    $storageKey = $bucket . '/' . $objectId;
-
-    $source = fopen('php://temp', 'r+');
-    fwrite($source, (string) ($request['body'] ?? ''));
-    rewind($source);
-
-    ObjectStore::putFromStream($storageKey, $source, [
-        'content_type' => 'text/plain',
-    ]);
-
-    king_example_publish($subscribers, $bucket, [
-        'event' => 'object.available',
-        'bucket' => $bucket,
-        'object_id' => $objectId,
-        'content_type' => 'text/plain',
-        'size' => strlen((string) ($request['body'] ?? '')),
-    ]);
-
-    return [
-        'status' => 202,
-        'headers' => ['content-type' => 'application/json'],
-        'body' => json_encode([
-            'stored' => true,
-            'key' => $storageKey,
-        ], JSON_UNESCAPED_SLASHES),
-    ];
-};
-```
+Send `POST /upload?bucket=inbox&object=example.txt` with an idempotency key. A subscriber to `/watch?bucket=inbox` receives an `object.available` message with the filename, storage key, size and cursor. After a disconnect, the subscriber can resume from its last applied cursor. The [cross-node test](tests/realtime/test-bucket-watch.sh) runs both services concurrently and exercises broker backpressure.
 
 King brings the following into one extension:
 

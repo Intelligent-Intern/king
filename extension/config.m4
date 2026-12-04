@@ -132,6 +132,22 @@ if test "$PHP_KING" != "no"; then
         AC_MSG_NOTICE([Building king without --with-king-lsquic; HTTP/3 runtime loader work is configured in later migration steps.])
     fi
 
+    dnl Optional native TCP framing; QUIC-only builds need neither parser.
+    if test "$KING_LSQUIC_CONFIGURED" = "yes"; then
+        AC_CHECK_HEADER([nghttp2/nghttp2.h], [
+            AC_CHECK_LIB([nghttp2], [nghttp2_session_server_new], [
+                PHP_ADD_LIBRARY([nghttp2], [1], [KING_SHARED_LIBADD])
+                AC_DEFINE([KING_SERVER_NGHTTP2], [1], [Native HTTP/2 server framing])
+            ])
+        ])
+        AC_CHECK_HEADER([http_parser.h], [
+            AC_CHECK_LIB([http_parser], [http_parser_execute], [
+                PHP_ADD_LIBRARY([http_parser], [1], [KING_SHARED_LIBADD])
+                AC_DEFINE([KING_SERVER_HTTP_PARSER], [1], [Native HTTP/1 server framing])
+            ])
+        ])
+    fi
+
     KING_BORINGSSL_CFLAGS="${KING_BORINGSSL_CFLAGS:-}"
     KING_BORINGSSL_LIBS="${KING_BORINGSSL_LIBS:-}"
     KING_BORINGSSL_ROOT="${KING_BORINGSSL_ROOT:-}"
@@ -379,6 +395,9 @@ if test "$PHP_KING" != "no"; then
         src/client/http1.c \
         src/client/http2.c \
         src/client/http3.c \
+        src/pqc/mldsa.c \
+        src/pqc/mlkem.c \
+        src/pqc/xwing.c \
         src/iibin/iibin.c \
         src/iibin/iibin_api.c \
         src/autoscaling/autoscaling.c \

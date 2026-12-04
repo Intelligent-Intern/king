@@ -20,6 +20,8 @@
 typedef struct _kg_tcp_transport_config_t {
     /* --- Connection Management --- */
     bool enable;
+    bool server_http2_fallback;
+    bool server_http1_fallback;
     zend_long max_connections;
     zend_long connect_timeout_ms;
     zend_long listen_backlog;

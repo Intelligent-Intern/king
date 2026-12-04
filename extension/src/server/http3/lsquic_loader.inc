@@ -166,6 +166,7 @@ static zend_result king_server_http3_ensure_lsquic_ready(void)
         || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_conn_close_fn, "lsquic_conn_close") != SUCCESS
         || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_conn_get_ctx_fn, "lsquic_conn_get_ctx") != SUCCESS
         || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_conn_set_ctx_fn, "lsquic_conn_set_ctx") != SUCCESS
+        || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_stream_conn_fn, "lsquic_stream_conn") != SUCCESS
         || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_stream_send_headers_fn, "lsquic_stream_send_headers") != SUCCESS
         || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_stream_get_hset_fn, "lsquic_stream_get_hset") != SUCCESS
         || king_server_http3_lsquic_load_symbol((void **) &king_server_http3_lsquic.lsquic_stream_write_fn, "lsquic_stream_write") != SUCCESS

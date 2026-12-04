@@ -15,6 +15,7 @@ static const zend_function_entry king_functions[] = {
 #include "media/function_entries.h"
 
 #include "iibin/function_entries.h"
+#include "pqc/function_entries.h"
 
 #include "mcp/function_entries.h"
 

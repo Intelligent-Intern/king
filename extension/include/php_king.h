@@ -46,4 +46,6 @@
 #include "validation/index.h"
 #include "xslt/index.h"
 
+#include "pqc/index.h"
+
 #endif /* PHP_KING_H */

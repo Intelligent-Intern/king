@@ -59,7 +59,7 @@ foreach ([
     'king_server_http3_lsquic_read_request',
     'lsquic_stream_read_fn',
     'smart_str_appendl(&request->body',
-    'request->body_bytes > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES',
+    '(size_t) read > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES - request->body_bytes',
     '*stream_state->runtime->lsquic_request_complete = true',
 ] as $needle) {
     require_contains('LSQUIC request body drain', $streamRuntime, $needle);

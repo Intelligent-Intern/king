@@ -125,13 +125,19 @@ foreach ([
     'lsquic_engine_process_conns_fn(runtime->lsquic_engine)',
     'lsquic_engine_destroy_fn(runtime->lsquic_engine)',
     'SSL_CTX_free(runtime->lsquic_ssl_ctx)',
-    'efree(runtime->lsquic_stream_state)',
+    'king_server_http3_free_stream_state(runtime->lsquic_stream_state)',
     'runtime->lsquic_session = NULL',
     'runtime->lsquic_backend_active = false',
     'close(runtime->socket_fd)',
 ] as $needle) {
     require_contains('LSQUIC shutdown cleanup', $optionsRuntime, $needle);
 }
+
+require_order('Stream release frees owned request and response first', $lsquicStreamRuntime, [
+    'king_server_http3_request_state_dtor(&state->owned_request)',
+    'king_server_http3_response_state_dtor(&state->owned_response)',
+    'efree(state)',
+]);
 
 require_order('HTTP/3 one-shot cleanup leaves unowned sockets for runtime destroy', $listenOnce, [
     'bool session_owns_runtime_socket = runtime.socket_fd >= 0',

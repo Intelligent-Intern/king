@@ -53,7 +53,23 @@ int kg_config_tls_and_crypto_apply_userland_config_to(
             continue;
         }
 
-        if (zend_string_equals_literal(key, "tls_verify_peer")) {
+        if (zend_string_equals_literal(key, "tls_server_pqc_policy")) {
+            kg_server_pqc_policy policy = Z_TYPE_P(val) == IS_STRING
+                ? kg_server_pqc_parse(Z_STR_P(val)) : KG_SERVER_PQC_INVALID;
+            if (policy == KG_SERVER_PQC_INVALID) {
+                zend_throw_exception_ex(spl_ce_InvalidArgumentException, 0,
+                    "tls.server_pqc_policy must be disabled, preferred or required.");
+                return FAILURE;
+            }
+            if (king_tls_and_crypto_config.server_pqc_policy == KG_SERVER_PQC_INVALID ||
+                (king_tls_and_crypto_config.server_pqc_policy == KG_SERVER_PQC_REQUIRED &&
+                 policy != KG_SERVER_PQC_REQUIRED)) {
+                zend_throw_exception_ex(spl_ce_InvalidArgumentException, 0,
+                    "The server PQC override conflicts with the system TLS policy.");
+                return FAILURE;
+            }
+            target->server_pqc_policy = policy;
+        } else if (zend_string_equals_literal(key, "tls_verify_peer")) {
             if (tls_apply_bool(val, "tls_verify_peer", &target->tls_verify_peer) != SUCCESS) {
                 return FAILURE;
             }

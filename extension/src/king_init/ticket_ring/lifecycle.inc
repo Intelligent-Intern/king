@@ -22,16 +22,31 @@ static int king_ticket_ring_unlink_name(const char *name)
     }
 #endif
 
+#ifdef KING_TICKET_RING_ROBUST_LINUX
+    /* Keep a single inode even when an initializer fails. Another opener
+     * may already be waiting on its flock and can retry initialization. */
+    return 0;
+#else
     return shm_unlink(name);
+#endif
 }
 
 static int king_ticket_ring_lock_fd(int fd, bool *locked)
 {
     *locked = false;
 
-    if (flock(fd, LOCK_EX) == 0) {
-        *locked = true;
-        return SUCCESS;
+    int64_t deadline = king_ticket_ring_now_ms() + 200;
+    for (;;) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            *locked = true;
+            return SUCCESS;
+        }
+        if (errno != EWOULDBLOCK && errno != EINTR) break;
+        if (king_ticket_ring_now_ms() >= deadline) {
+            errno = ETIMEDOUT;
+            return FAILURE;
+        }
+        usleep(1000);
     }
 
 #if defined(KING_TICKET_RING_FLOCK_ENOTSUP_CONTINUE)
@@ -96,6 +111,16 @@ static int king_ticket_ring_open_file_backed_fallback(bool *created)
 }
 #endif
 
+#ifdef KING_TICKET_RING_ROBUST_LINUX
+/* A read lease lasts for the open file description, including across fork.
+ * Under the setup flock an exclusive lease means no process is attached. */
+static bool king_ticket_ring_lease(int fd, short type)
+{
+    struct flock lease = { .l_type = type, .l_whence = SEEK_SET, .l_len = 1 };
+    return fcntl(fd, F_OFD_SETLK, &lease) == 0;
+}
+#endif
+
 static int king_ticket_ring_init(void)
 {
     king_ticket_ring_shared_t *ring;
@@ -113,7 +138,11 @@ static int king_ticket_ring_init(void)
     snprintf(
         king_globals.ticket_ring_name,
         sizeof(king_globals.ticket_ring_name),
+#ifdef KING_TICKET_RING_ROBUST_LINUX
+        "/king_ticket_ring_v2_" ZEND_LONG_FMT "_%d",
+#else
         "/king_ticket_ring_" ZEND_LONG_FMT "_%d",
+#endif
         (zend_long) getuid(),
         king_ini_module_number
     );
@@ -149,7 +178,8 @@ static int king_ticket_ring_init(void)
         return FAILURE;
     }
 
-    needs_resize = created;
+    /* Another opener can initialize the object before its creator locks it. */
+    needs_resize = false;
     if (fstat(fd, &statbuf) != 0) {
         php_error_docref(NULL, E_WARNING, "king_ticket_ring_init fstat failed: %s", strerror(errno));
         king_ticket_ring_unlock_fd(fd, fd_locked);
@@ -194,7 +224,7 @@ static int king_ticket_ring_init(void)
         return FAILURE;
     }
 
-    if (created || ring->initialized != 1) {
+    if (needs_resize || ring->initialized != 1) {
         memset(ring, 0, sizeof(*ring));
         if (pthread_mutexattr_init(&attr) != 0) {
             php_error_docref(NULL, E_WARNING, "king_ticket_ring_init pthread_mutexattr_init failed");
@@ -217,7 +247,7 @@ static int king_ticket_ring_init(void)
             return FAILURE;
         }
 
-#ifdef PTHREAD_MUTEX_ROBUST
+#if defined(KING_TICKET_RING_ROBUST_LINUX) || defined(PTHREAD_MUTEX_ROBUST)
         if (pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST) != 0) {
             php_error_docref(NULL, E_WARNING, "king_ticket_ring_init pthread robust mutex configuration failed");
             pthread_mutexattr_destroy(&attr);
@@ -254,10 +284,21 @@ static int king_ticket_ring_init(void)
             king_globals.ticket_ring_name[0] = '\0';
             return FAILURE;
         }
+#ifdef KING_TICKET_RING_ROBUST_LINUX
+        if (king_ticket_ring_lease(fd, F_WRLCK)) king_ticket_ring_reset_locked(ring);
+#endif
         ring->ttl_seconds = king_tls_and_crypto_config.tls_session_ticket_lifetime_sec;
         king_ticket_ring_unlock(ring);
     }
 
+#ifdef KING_TICKET_RING_ROBUST_LINUX
+    if (!king_ticket_ring_lease(fd, F_RDLCK)) {
+        munmap(ring, sizeof(*ring));
+        king_ticket_ring_unlock_fd(fd, fd_locked);
+        close(fd);
+        return FAILURE;
+    }
+#endif
     king_ticket_ring_unlock_fd(fd, fd_locked);
 
     king_globals.ticket_ring_fd = fd;
@@ -270,29 +311,35 @@ static int king_ticket_ring_init(void)
 static void king_ticket_ring_shutdown(void)
 {
     king_ticket_ring_shared_t *ring = king_ticket_ring_shared();
-    uint32_t i;
-
     if (ring == NULL) {
         return;
     }
 
-    if (king_ticket_ring_lock(ring) == SUCCESS) {
-        for (i = 0; i < ring->capacity; ++i) {
-            king_ticket_ring_shred_slot(&ring->slots[i]);
+#ifdef KING_TICKET_RING_ROBUST_LINUX
+    /* Drop our lease first. Check with an independent fd so a forked
+     * process retaining our original file description also counts. The
+     * empty shm inode stays named to avoid split rings on concurrent opens. */
+    close(king_globals.ticket_ring_fd);
+    int fd = shm_open(king_globals.ticket_ring_name, O_RDWR, 0600);
+    bool locked = false;
+    if (fd >= 0) {
+        if (king_ticket_ring_lock_fd(fd, &locked) == SUCCESS &&
+            king_ticket_ring_lease(fd, F_WRLCK) && king_ticket_ring_lock(ring) == SUCCESS) {
+            king_ticket_ring_reset_locked(ring);
+            king_ticket_ring_unlock(ring);
         }
-        ring->count = 0;
-        ring->head = 0;
-        ring->tail = 0;
+        king_ticket_ring_unlock_fd(fd, locked);
+        close(fd);
+    }
+#else
+    if (king_ticket_ring_lock(ring) == SUCCESS) {
+        king_ticket_ring_reset_locked(ring);
         king_ticket_ring_unlock(ring);
     }
-
+    close(king_globals.ticket_ring_fd);
+    king_ticket_ring_unlink_name(king_globals.ticket_ring_name);
+#endif
     munmap(ring, king_globals.ticket_ring_size);
-    if (king_globals.ticket_ring_fd >= 0) {
-        close(king_globals.ticket_ring_fd);
-    }
-    if (king_globals.ticket_ring_name[0] != '\0') {
-        king_ticket_ring_unlink_name(king_globals.ticket_ring_name);
-    }
     king_globals.ticket_ring_fd = -1;
     king_globals.ticket_ring_size = 0;
     king_globals.ticket_ring = NULL;

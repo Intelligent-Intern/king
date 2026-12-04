@@ -1,14 +1,111 @@
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
+#define KING_HTTP3_QUEUE_PER_CONNECTION 16
+#define KING_HTTP3_QUEUE_PER_LISTENER 64
+#define KING_HTTP3_QUEUE_TIMEOUT_MS 1000
+
+static void king_http3_status_response(king_server_http3_lsquic_stream_state_t *s, zend_long status);
+
+struct king_http3_connection {
+    unsigned waiting_count;
+    TAILQ_ENTRY(king_http3_connection) ready_link;
+    TAILQ_HEAD(, _king_server_http3_lsquic_stream_state) ready_streams;
+    unsigned active_streams;
+};
+
 struct _king_server_http3_lsquic_stream_state {
+    struct king_tcp_peer *tcp_peer;
+    int64_t tcp_deadline;
+    struct king_http3_connection *connection;
+    TAILQ_ENTRY(_king_server_http3_lsquic_stream_state) ready_link;
+    TAILQ_ENTRY(_king_server_http3_lsquic_stream_state) wait_link;
+    int64_t queue_deadline;
+    bool queued;
+    size_t worker_response_charge;
+    /* The worker slot is stable until engine teardown. Clear the reply target
+     * as soon as the peer cancels, even if the worker is still running. */
+    king_server_http3_lsquic_stream_state_t **worker_target;
     king_server_http3_runtime_t *runtime;
     lsquic_stream_t *stream;
+    king_server_http3_request_state_t *request;
+    king_server_http3_response_state_t *response;
+    king_server_http3_request_state_t owned_request;
+    king_server_http3_response_state_t owned_response;
+    bool complete;
     bool headers_claimed;
     bool stream_closed;
 };
 
+/* Only connections with completed, undispatched requests are on the run queue. */
+static void king_http3_queue_stream(king_server_http3_lsquic_stream_state_t *state)
+{
+    struct king_http3_connection *conn = state->connection;
+    king_server_http3_runtime_t *runtime = state->runtime;
+    if (runtime->workers && (conn->waiting_count >= KING_HTTP3_QUEUE_PER_CONNECTION ||
+            runtime->waiting_count >= KING_HTTP3_QUEUE_PER_LISTENER)) {
+        king_http3_status_response(state, 503);
+        return;
+    }
+    state->queue_deadline = king_server_http3_now_ms() + KING_HTTP3_QUEUE_TIMEOUT_MS;
+    TAILQ_INSERT_TAIL(&runtime->waiting_streams, state, wait_link);
+    runtime->waiting_count++;
+    conn->waiting_count++;
+    if (TAILQ_EMPTY(&conn->ready_streams)) {
+        TAILQ_INSERT_TAIL(&state->runtime->ready_connections, conn, ready_link);
+    }
+    TAILQ_INSERT_TAIL(&conn->ready_streams, state, ready_link);
+    state->queued = true;
+}
+
+static void king_http3_unqueue_stream(king_server_http3_lsquic_stream_state_t *state)
+{
+    if (!state->queued) {
+        return;
+    }
+    struct king_http3_connection *conn = state->connection;
+    TAILQ_REMOVE(&state->runtime->waiting_streams, state, wait_link);
+    state->runtime->waiting_count--;
+    conn->waiting_count--;
+    TAILQ_REMOVE(&conn->ready_streams, state, ready_link);
+    if (TAILQ_EMPTY(&conn->ready_streams)) {
+        TAILQ_REMOVE(&state->runtime->ready_connections, conn, ready_link);
+    }
+    state->queued = false;
+}
+
+static king_server_http3_lsquic_stream_state_t *king_http3_next_ready(king_server_http3_runtime_t *runtime)
+{
+    struct king_http3_connection *conn = TAILQ_FIRST(&runtime->ready_connections);
+    if (!conn) {
+        return NULL;
+    }
+    king_server_http3_lsquic_stream_state_t *state = TAILQ_FIRST(&conn->ready_streams);
+    king_http3_unqueue_stream(state);
+    if (!TAILQ_EMPTY(&conn->ready_streams)) {
+        TAILQ_REMOVE(&runtime->ready_connections, conn, ready_link);
+        TAILQ_INSERT_TAIL(&runtime->ready_connections, conn, ready_link);
+    }
+    return state;
+}
+
+static void king_server_http3_free_stream_state(king_server_http3_lsquic_stream_state_t *state)
+{
+    if (state->connection != NULL) {
+        if (state->worker_target) *state->worker_target = NULL;
+        king_http3_unqueue_stream(state);
+        state->runtime->active_streams--;
+        state->runtime->worker_response_bytes -= state->worker_response_charge;
+        state->connection->active_streams--;
+        state->runtime->buffered_request_bytes -= state->owned_request.body_bytes;
+        king_server_http3_request_state_dtor(&state->owned_request);
+        king_server_http3_response_state_dtor(&state->owned_response);
+    }
+    efree(state);
+}
+
 typedef struct _king_server_http3_lsquic_header_set {
     king_server_http3_request_state_t *request;
     const char *function_name;
+    bool owns_request;
     char *buffer;
     size_t buffer_size;
     struct lsxpack_header header;
@@ -63,6 +160,10 @@ static void king_server_http3_lsquic_header_set_destroy(
         return;
     }
 
+    if (set->owns_request) {
+        king_server_http3_request_state_dtor(set->request);
+        efree(set->request);
+    }
     if (set->buffer != NULL) {
         efree(set->buffer);
     }
@@ -82,10 +183,17 @@ static void *king_server_http3_lsquic_hsi_create_header_set(
     (void) is_push_promise;
 
     set = ecalloc(1, sizeof(*set));
-    if (stream_state != NULL && stream_state->runtime != NULL) {
-        set->request = stream_state->runtime->lsquic_request_state;
+    if (runtime != NULL && runtime->persistent) {
+        set->owns_request = true;
+        set->request = ecalloc(1, sizeof(*set->request));
+        king_server_http3_request_state_init(set->request);
+        set->function_name = runtime->lsquic_function_name;
+    } else if (stream_state != NULL && stream_state->runtime != NULL) {
+        set->request = stream_state->request;
         set->function_name = stream_state->runtime->lsquic_function_name;
-    } else if (runtime != NULL) {
+    } else if (stream == NULL && runtime != NULL) {
+        /* Never attach headers from an unrecognized stream to the active
+         * request. A second stream may arrive before the first finishes. */
         set->request = runtime->lsquic_request_state;
         set->function_name = runtime->lsquic_function_name;
     }
@@ -213,8 +321,13 @@ static int king_server_http3_lsquic_packets_out(
         message.msg_iov = out_spec[i].iov;
         message.msg_iovlen = out_spec[i].iovlen;
 
-        sent = sendmsg(runtime->socket_fd, &message, 0);
+        do {
+            sent = sendmsg(runtime->socket_fd, &message, 0);
+        } while (sent < 0 && errno == EINTR);
         if (sent < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                runtime->lsquic_write_blocked = true;
+            }
             return sent_count == 0 ? -1 : (int) sent_count;
         }
 
@@ -258,11 +371,11 @@ static zend_result king_server_http3_lsquic_send_response_headers(
     if (stream_state == NULL
         || stream_state->runtime == NULL
         || stream_state->stream == NULL
-        || stream_state->runtime->lsquic_response_state == NULL) {
+        || stream_state->response == NULL) {
         return FAILURE;
     }
 
-    response = stream_state->runtime->lsquic_response_state;
+    response = stream_state->response;
     if (!response->initialized || response->headers_sent) {
         return SUCCESS;
     }
@@ -305,7 +418,7 @@ static zend_result king_server_http3_lsquic_send_response_headers(
     efree(headers);
 
     if (rc != 0) {
-        stream_state->runtime->lsquic_response_failed = true;
+
         return FAILURE;
     }
 
@@ -321,18 +434,20 @@ static zend_result king_server_http3_lsquic_write_response_body(
     if (stream_state == NULL
         || stream_state->runtime == NULL
         || stream_state->stream == NULL
-        || stream_state->runtime->lsquic_response_state == NULL) {
+        || stream_state->response == NULL) {
         return FAILURE;
     }
 
-    response = stream_state->runtime->lsquic_response_state;
+    response = stream_state->response;
     if (!response->initialized || response->close_sent) {
         return SUCCESS;
     }
 
     if (response->body == NULL || ZSTR_LEN(response->body) == 0) {
         (void) king_server_http3_lsquic.lsquic_stream_shutdown_fn(stream_state->stream, 1);
-        king_server_http3_lsquic.lsquic_stream_wantread_fn(stream_state->stream, 1);
+        if (!stream_state->runtime->persistent) {
+            king_server_http3_lsquic.lsquic_stream_wantread_fn(stream_state->stream, 1);
+        }
         response->goaway_sent = true;
         response->close_sent = true;
         response->close_grace_deadline_ms = king_server_http3_now_ms() + KING_SERVER_HTTP3_CLOSE_GRACE_MS;
@@ -351,7 +466,7 @@ static zend_result king_server_http3_lsquic_write_response_body(
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return SUCCESS;
             }
-            stream_state->runtime->lsquic_response_failed = true;
+
             return FAILURE;
         }
 
@@ -363,11 +478,13 @@ static zend_result king_server_http3_lsquic_write_response_body(
     }
 
     if (king_server_http3_lsquic.lsquic_stream_shutdown_fn(stream_state->stream, 1) != 0) {
-        stream_state->runtime->lsquic_response_failed = true;
+
         return FAILURE;
     }
 
-    king_server_http3_lsquic.lsquic_stream_wantread_fn(stream_state->stream, 1);
+    if (!stream_state->runtime->persistent) {
+        king_server_http3_lsquic.lsquic_stream_wantread_fn(stream_state->stream, 1);
+    }
     response->goaway_sent = true;
     response->close_sent = true;
     response->close_grace_deadline_ms = king_server_http3_now_ms() + KING_SERVER_HTTP3_CLOSE_GRACE_MS;
@@ -386,6 +503,16 @@ static zend_result king_server_http3_lsquic_claim_request_headers(
 
     set = (king_server_http3_lsquic_header_set_t *)
         king_server_http3_lsquic.lsquic_stream_get_hset_fn(stream_state->stream);
+    if (stream_state->runtime->persistent) {
+        if (set == NULL || !set->owns_request) {
+            king_server_http3_lsquic_header_set_destroy(set);
+            return FAILURE;
+        }
+        stream_state->owned_request = *set->request;
+        stream_state->owned_request.stream_id = king_server_http3_lsquic.lsquic_stream_id_fn(stream_state->stream);
+        efree(set->request);
+        set->owns_request = false;
+    }
     king_server_http3_lsquic_header_set_destroy(set);
     stream_state->headers_claimed = true;
     return SUCCESS;
@@ -400,13 +527,13 @@ static zend_result king_server_http3_lsquic_read_request(
     if (stream_state == NULL
         || stream_state->runtime == NULL
         || stream_state->stream == NULL
-        || stream_state->runtime->lsquic_request_state == NULL) {
+        || stream_state->request == NULL) {
         return FAILURE;
     }
 
-    request = stream_state->runtime->lsquic_request_state;
+    request = stream_state->request;
     if (king_server_http3_lsquic_claim_request_headers(stream_state) != SUCCESS) {
-        stream_state->runtime->lsquic_request_failed = true;
+
         return FAILURE;
     }
 
@@ -421,11 +548,20 @@ static zend_result king_server_http3_lsquic_read_request(
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return SUCCESS;
             }
-            stream_state->runtime->lsquic_request_failed = true;
+
             return FAILURE;
         }
 
         if (read == 0) {
+            if (stream_state->connection && !stream_state->complete) {
+                /* FIN ends the input; LSQUIC returns stream credit only after
+                 * the application explicitly shuts down both directions. */
+                if (king_server_http3_lsquic.lsquic_stream_shutdown_fn(stream_state->stream, SHUT_RD) != 0) {
+                    return FAILURE;
+                }
+                king_http3_queue_stream(stream_state);
+            }
+            stream_state->complete = true;
             if (stream_state->runtime->lsquic_request_complete != NULL) {
                 *stream_state->runtime->lsquic_request_complete = true;
             }
@@ -433,16 +569,22 @@ static zend_result king_server_http3_lsquic_read_request(
             return SUCCESS;
         }
 
-        request->body_bytes += (size_t) read;
-        if (request->body_bytes > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES) {
-            stream_state->runtime->lsquic_request_failed = true;
+        if ((size_t) read > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES - request->body_bytes) {
+
             king_server_local_set_errorf(
-                "%s() received an HTTP/3 request body that exceeds the active one-shot limit.",
+                "%s() received an HTTP/3 request body that exceeds the request body limit.",
                 stream_state->runtime->lsquic_function_name
             );
             return FAILURE;
         }
 
+        if (stream_state->connection) {
+            if ((size_t) read > KING_HTTP3_REQUEST_BODY_BUDGET - stream_state->runtime->buffered_request_bytes) {
+                return FAILURE;
+            }
+            stream_state->runtime->buffered_request_bytes += (size_t) read;
+        }
+        request->body_bytes += (size_t) read;
         smart_str_appendl(&request->body, (const char *) buffer, (size_t) read);
     }
 }
@@ -453,7 +595,7 @@ static lsquic_conn_ctx_t *king_server_http3_lsquic_on_new_conn(
 {
     king_server_http3_runtime_t *runtime = (king_server_http3_runtime_t *) stream_if_ctx;
 
-    if (runtime != NULL) {
+    if (runtime != NULL && !runtime->persistent) {
         runtime->lsquic_conn = conn;
         if (king_server_http3_lsquic.lsquic_conn_set_ctx_fn != NULL) {
             king_server_http3_lsquic.lsquic_conn_set_ctx_fn(conn, runtime);
@@ -469,6 +611,7 @@ static void king_server_http3_lsquic_on_conn_closed(lsquic_conn_t *conn)
 
     if (runtime != NULL) {
         runtime->lsquic_connection_closed = true;
+        king_server_http3_lsquic.lsquic_conn_set_ctx_fn(conn, NULL);
     }
 }
 
@@ -479,17 +622,37 @@ static lsquic_stream_ctx_t *king_server_http3_lsquic_on_new_stream(
     king_server_http3_runtime_t *runtime = (king_server_http3_runtime_t *) stream_if_ctx;
     king_server_http3_lsquic_stream_state_t *stream_state;
 
-    if (runtime == NULL || stream == NULL || runtime->lsquic_stream_state != NULL) {
-        if (runtime != NULL) {
-            runtime->lsquic_request_failed = true;
+    if (!runtime || !stream) {
+        return NULL;
+    }
+    struct king_http3_connection *connection = NULL;
+    if (runtime->persistent) {
+        lsquic_conn_t *conn = king_server_http3_lsquic.lsquic_stream_conn_fn(stream);
+        connection = king_server_http3_lsquic.lsquic_conn_get_ctx_fn(conn);
+        if (!connection || connection->active_streams >= KING_HTTP3_MAX_STREAMS_PER_CONNECTION ||
+            runtime->active_streams >= KING_HTTP3_MAX_ACTIVE_STREAMS) {
+            king_server_http3_lsquic.lsquic_stream_close_fn(stream);
+            return NULL;
         }
+    } else if (runtime->lsquic_stream_state != NULL) {
+        runtime->lsquic_request_failed = true;
         return NULL;
     }
 
     stream_state = ecalloc(1, sizeof(*stream_state));
     stream_state->runtime = runtime;
     stream_state->stream = stream;
-    runtime->lsquic_stream_state = stream_state;
+    if (connection) {
+        stream_state->connection = connection;
+        connection->active_streams++;
+        runtime->active_streams++;
+        stream_state->request = &stream_state->owned_request;
+        stream_state->response = &stream_state->owned_response;
+    } else {
+        stream_state->request = runtime->lsquic_request_state;
+        stream_state->response = runtime->lsquic_response_state;
+        runtime->lsquic_stream_state = stream_state;
+    }
 
     if (runtime->lsquic_request_state != NULL) {
         runtime->lsquic_request_state->request_stream_seen = true;
@@ -511,12 +674,14 @@ static void king_server_http3_lsquic_on_read(
     king_server_http3_lsquic_stream_state_t *stream_state =
         king_server_http3_lsquic_stream_state_from_ctx(stream_ctx);
 
-    (void) stream;
-
     if (king_server_http3_lsquic_read_request(stream_state) != SUCCESS
         && stream_state != NULL
         && stream_state->runtime != NULL) {
-        stream_state->runtime->lsquic_request_failed = true;
+        if (stream_state->runtime->persistent) {
+            king_server_http3_lsquic.lsquic_stream_close_fn(stream);
+        } else {
+            stream_state->runtime->lsquic_request_failed = true;
+        }
     }
 }
 
@@ -527,22 +692,22 @@ static void king_server_http3_lsquic_on_write(
     king_server_http3_lsquic_stream_state_t *stream_state =
         king_server_http3_lsquic_stream_state_from_ctx(stream_ctx);
 
-    (void) stream;
-
     if (stream_state == NULL || stream_state->runtime == NULL) {
         return;
     }
 
-    if (stream_state->runtime->lsquic_response_state != NULL
-        && !stream_state->runtime->lsquic_response_state->headers_sent) {
-        if (king_server_http3_lsquic_send_response_headers(stream_state) != SUCCESS) {
+    zend_result rc;
+    if (stream_state->response != NULL && !stream_state->response->headers_sent) {
+        rc = king_server_http3_lsquic_send_response_headers(stream_state);
+    } else {
+        rc = king_server_http3_lsquic_write_response_body(stream_state);
+    }
+    if (rc != SUCCESS) {
+        if (stream_state->runtime->persistent) {
+            king_server_http3_lsquic.lsquic_stream_close_fn(stream);
+        } else {
             stream_state->runtime->lsquic_response_failed = true;
         }
-        return;
-    }
-
-    if (king_server_http3_lsquic_write_response_body(stream_state) != SUCCESS) {
-        stream_state->runtime->lsquic_response_failed = true;
     }
 }
 
@@ -564,9 +729,47 @@ static void king_server_http3_lsquic_on_close(
         if (stream_state->stream == stream) {
             stream_state->stream = NULL;
         }
-        efree(stream_state);
+        king_server_http3_free_stream_state(stream_state);
     }
 }
+
+static lsquic_conn_ctx_t *king_http3_persistent_new_conn(void *ctx, lsquic_conn_t *conn)
+{
+    struct king_http3_connection *state = ecalloc(1, sizeof(*state));
+    TAILQ_INIT(&state->ready_streams);
+    return (lsquic_conn_ctx_t *)state;
+}
+
+static void king_http3_persistent_conn_closed(lsquic_conn_t *conn)
+{
+    /* LSQUIC delivers stream close callbacks before destroying their connection. */
+    struct king_http3_connection *state = king_server_http3_lsquic.lsquic_conn_get_ctx_fn(conn);
+    king_server_http3_lsquic.lsquic_conn_set_ctx_fn(conn, NULL);
+    if (state) efree(state);
+}
+
+static void king_http3_persistent_reset(lsquic_stream_t *stream, lsquic_stream_ctx_t *ctx, int how)
+{
+    king_server_http3_lsquic_stream_state_t *state = king_server_http3_lsquic_stream_state_from_ctx(ctx);
+    if (!state) return;
+    if (state->worker_target) {
+        *state->worker_target = NULL;
+        state->worker_target = NULL;
+    }
+    king_http3_unqueue_stream(state);
+    state->complete = true;
+    king_server_http3_lsquic.lsquic_stream_close_fn(stream);
+}
+
+static const struct lsquic_stream_if king_http3_persistent_stream_if = {
+    .on_new_conn = king_http3_persistent_new_conn,
+    .on_conn_closed = king_http3_persistent_conn_closed,
+    .on_new_stream = king_server_http3_lsquic_on_new_stream,
+    .on_read = king_server_http3_lsquic_on_read,
+    .on_write = king_server_http3_lsquic_on_write,
+    .on_close = king_server_http3_lsquic_on_close,
+    .on_reset = king_http3_persistent_reset,
+};
 
 static const struct lsquic_stream_if king_server_http3_lsquic_stream_if = {
     .on_new_conn = king_server_http3_lsquic_on_new_conn,

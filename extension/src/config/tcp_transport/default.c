@@ -17,6 +17,8 @@
 void kg_config_tcp_transport_defaults_load(void)
 {
     king_tcp_transport_config.enable = true;
+    king_tcp_transport_config.server_http2_fallback = false;
+    king_tcp_transport_config.server_http1_fallback = false;
     king_tcp_transport_config.max_connections = 10240;
     king_tcp_transport_config.connect_timeout_ms = 5000;
     king_tcp_transport_config.listen_backlog = 511;

@@ -39,6 +39,16 @@ PHP_FUNCTION(king_object_store_put)
         }
     }
 
+    zval *durable = options ? zend_hash_str_find(Z_ARRVAL_P(options), ZEND_STRL("sync_local_write")) : NULL;
+    if (durable && Z_TYPE_P(durable) != IS_TRUE && Z_TYPE_P(durable) != IS_FALSE) {
+        zend_value_error("sync_local_write must be a boolean.");
+        RETURN_THROWS();
+    }
+    bool sync_local = durable && Z_TYPE_P(durable) == IS_TRUE;
+    if (sync_local && king_object_store_runtime.config.primary_backend != KING_STORAGE_BACKEND_LOCAL_FS) {
+        zend_value_error("sync_local_write requires the local_fs primary backend.");
+        RETURN_THROWS();
+    }
     if (!king_object_store_registry_acquire_mutation_lock(
             ZSTR_VAL(object_id),
             &mutation_lock_fd,
@@ -89,6 +99,11 @@ PHP_FUNCTION(king_object_store_put)
         }
     }
 
+    if (sync_local && king_object_store_sync_local_object(ZSTR_VAL(object_id)) != SUCCESS) {
+        king_object_store_registry_release_mutation_lock(&mutation_lock_fd);
+        zend_throw_exception_ex(king_ce_runtime_exception, 0, "Could not sync object data and metadata to storage.");
+        RETURN_THROWS();
+    }
     king_object_store_registry_release_mutation_lock(&mutation_lock_fd);
     RETURN_TRUE;
 }

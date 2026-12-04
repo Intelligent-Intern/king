@@ -35,6 +35,16 @@ if (
 fwrite(STDOUT, "READY\n");
 fflush(STDOUT);
 
+if ($mode === 'echo-binary-sizes') {
+    $server = new King\WebSocket\Server('127.0.0.1', $port);
+    $connection = $server->accept();
+    for ($i = 0; $i < $iterations; ++$i) {
+        $connection->sendBinary($connection->receive(1000));
+    }
+    $server->stop();
+    return;
+}
+
 if ($mode === 'oo-runtime') {
     $server = new King\WebSocket\Server('127.0.0.1', $port);
     $capture['server_class'] = get_class($server);

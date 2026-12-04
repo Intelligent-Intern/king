@@ -17,6 +17,7 @@
 
 void kg_config_tls_and_crypto_defaults_load(void)
 {
+    king_tls_and_crypto_config.server_pqc_policy = KG_SERVER_PQC_PREFERRED;
     king_tls_and_crypto_config.tls_verify_peer = true;
     king_tls_and_crypto_config.tls_verify_depth = 10;
     king_tls_and_crypto_config.tls_default_ca_file = pestrdup("", 1);

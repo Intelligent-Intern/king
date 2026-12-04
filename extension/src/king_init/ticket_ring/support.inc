@@ -124,6 +124,18 @@ static void king_ticket_ring_reset_locked(king_ticket_ring_shared_t *ring)
     ring->initialized = 1;
 }
 
+/* glibc exposes PTHREAD_MUTEX_ROBUST as an enum, not a feature macro. */
+#if defined(__linux__) && defined(F_OFD_SETLK)
+#define KING_TICKET_RING_ROBUST_LINUX 1
+#endif
+
+static int64_t king_ticket_ring_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static int king_ticket_ring_lock(king_ticket_ring_shared_t *ring)
 {
     int rc;
@@ -132,7 +144,14 @@ static int king_ticket_ring_lock(king_ticket_ring_shared_t *ring)
         return FAILURE;
     }
 
-    rc = pthread_mutex_lock(&ring->lock);
+    rc = pthread_mutex_trylock(&ring->lock);
+    if (rc == EBUSY) {
+        int64_t deadline = king_ticket_ring_now_ms() + 100;
+        do {
+            usleep(1000);
+            rc = pthread_mutex_trylock(&ring->lock);
+        } while (rc == EBUSY && king_ticket_ring_now_ms() < deadline);
+    }
     if (rc == 0) {
         return SUCCESS;
     }
@@ -140,11 +159,13 @@ static int king_ticket_ring_lock(king_ticket_ring_shared_t *ring)
 #ifdef EOWNERDEAD
     if (rc == EOWNERDEAD) {
         king_ticket_ring_reset_locked(ring);
-#ifdef PTHREAD_MUTEX_ROBUST
+#if defined(KING_TICKET_RING_ROBUST_LINUX) || defined(PTHREAD_MUTEX_ROBUST)
         if (pthread_mutex_consistent(&ring->lock) != 0) {
+            pthread_mutex_unlock(&ring->lock);
             return FAILURE;
         }
 #else
+        pthread_mutex_unlock(&ring->lock);
         return FAILURE;
 #endif
         return SUCCESS;

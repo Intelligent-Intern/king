@@ -6,6 +6,29 @@
 
 PHP_MINIT_FUNCTION(king)
 {
+#if PHP_VERSION_ID >= 80200
+    zend_function *pqc_decapsulate = zend_hash_str_find_ptr(CG(function_table),
+        "king_pqc_xwing_decapsulate", sizeof("king_pqc_xwing_decapsulate") - 1);
+    if (pqc_decapsulate == NULL || zend_add_parameter_attribute(pqc_decapsulate, 0,
+            ZSTR_KNOWN(ZEND_STR_SENSITIVEPARAMETER), 0) == NULL) {
+        return FAILURE;
+    }
+    zend_function *mlkem_decapsulate = zend_hash_str_find_ptr(CG(function_table),
+        "king_pqc_mlkem_decapsulate", sizeof("king_pqc_mlkem_decapsulate") - 1);
+    if (mlkem_decapsulate == NULL || zend_add_parameter_attribute(mlkem_decapsulate, 1,
+            ZSTR_KNOWN(ZEND_STR_SENSITIVEPARAMETER), 0) == NULL) {
+        return FAILURE;
+    }
+    zend_function *mldsa_sign = zend_hash_str_find_ptr(CG(function_table),
+        "king_pqc_mldsa_sign", sizeof("king_pqc_mldsa_sign") - 1);
+    if (mldsa_sign == NULL || zend_add_parameter_attribute(mldsa_sign, 1,
+            ZSTR_KNOWN(ZEND_STR_SENSITIVEPARAMETER), 0) == NULL) {
+        return FAILURE;
+    }
+#endif
+    if (king_http3_listener_register(module_number) == FAILURE) {
+        return FAILURE;
+    }
     if (king_init_modules(type, module_number) != SUCCESS) {
         php_error_docref(NULL, E_WARNING, "king_init_modules failed during MINIT");
         return FAILURE;
@@ -83,6 +106,16 @@ PHP_MINFO_FUNCTION(king)
     php_info_print_table_row(2, "QUIC backend", "runtime-loaded LSQUIC");
 #else
     php_info_print_table_row(2, "QUIC backend", "not built (LSQUIC required)");
+#endif
+#ifdef KING_SERVER_NGHTTP2
+    php_info_print_table_row(2, "Native TCP HTTP/2", "enabled");
+#else
+    php_info_print_table_row(2, "Native TCP HTTP/2", "unavailable");
+#endif
+#ifdef KING_SERVER_HTTP_PARSER
+    php_info_print_table_row(2, "Native TCP HTTP/1.1", "enabled");
+#else
+    php_info_print_table_row(2, "Native TCP HTTP/1.1", "unavailable");
 #endif
     php_info_print_table_row(2, "Active runtimes", king_get_active_runtime_summary());
     php_info_print_table_row(2, "Stubbed API groups", king_get_stubbed_api_summary());

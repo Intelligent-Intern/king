@@ -72,6 +72,10 @@ static ZEND_INI_MH(OnUpdateTlsMinVersion)
 PHP_INI_BEGIN()
     STD_PHP_INI_ENTRY("king.tcp_enable", "1", PHP_INI_SYSTEM, OnUpdateBool,
         enable, kg_tcp_transport_config_t, king_tcp_transport_config)
+    STD_PHP_INI_ENTRY("king.tcp_server_http2_fallback", "0", PHP_INI_SYSTEM, OnUpdateBool,
+        server_http2_fallback, kg_tcp_transport_config_t, king_tcp_transport_config)
+    STD_PHP_INI_ENTRY("king.tcp_server_http1_fallback", "0", PHP_INI_SYSTEM, OnUpdateBool,
+        server_http1_fallback, kg_tcp_transport_config_t, king_tcp_transport_config)
     ZEND_INI_ENTRY_EX("king.tcp_max_connections", "10240", PHP_INI_SYSTEM,
         OnUpdateTcpPositiveLong, NULL)
     ZEND_INI_ENTRY_EX("king.tcp_connect_timeout_ms", "5000", PHP_INI_SYSTEM,
