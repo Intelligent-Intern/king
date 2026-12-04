@@ -19,6 +19,15 @@ try {
     var_dump(king_client_websocket_receive($first, 1000));
     var_dump(king_client_websocket_receive($second, 1000));
 
+    foreach ([0, 125, 126, 65535, 65536] as $length) {
+        $expected = str_repeat("\xa5", $length);
+        foreach ([$first, $second] as $peer) {
+            if (king_client_websocket_receive($peer, 1000) !== $expected) {
+                throw new RuntimeException("Broadcast payload mismatch at $length bytes");
+            }
+        }
+    }
+
     $firstAfterStop = king_client_websocket_receive($first, 1000);
     $firstAfterStopError = king_get_last_error();
     $secondAfterStop = king_client_websocket_receive($second, 1000);

@@ -188,6 +188,9 @@ if ($mode === 'oo-broadcast-shutdown') {
 
         try {
             $server->broadcastBinary('fanout-binary');
+            foreach ([0, 125, 126, 65535, 65536] as $length) {
+                $server->broadcastBinary(str_repeat("\xa5", $length));
+            }
             $capture['broadcast_binary_ok'] = true;
             $capture['broadcast_binary_error'] = '';
         } catch (Throwable $e) {

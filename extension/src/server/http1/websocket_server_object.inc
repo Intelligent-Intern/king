@@ -133,53 +133,21 @@ void king_ws_server_registry_detach(
     }
 }
 
-static void king_websocket_server_registry_prune_closed(
-    king_ws_server_object *intern
-)
+static int king_websocket_server_prune_entry(zval *entry, void *owner)
 {
-    uint32_t capacity;
-    uint32_t remove_count = 0;
-    zend_string **remove_keys;
-    zend_string *key;
-    zval *entry;
-
-    if (!intern->registry_initialized) {
-        return;
+    king_ws_state *state = Z_TYPE_P(entry) == IS_PTR ? Z_PTR_P(entry) : NULL;
+    if (state && !state->closed && state->state != KING_WS_STATE_CLOSED) {
+        return ZEND_HASH_APPLY_KEEP;
     }
+    if (state && state->server_owner == owner) state->server_owner = NULL;
+    return ZEND_HASH_APPLY_REMOVE;
+}
 
-    capacity = zend_hash_num_elements(&intern->connections);
-    if (capacity == 0) {
-        return;
+static void king_websocket_server_registry_prune_closed(king_ws_server_object *intern)
+{
+    if (intern->registry_initialized) {
+        zend_hash_apply_with_argument(&intern->connections, king_websocket_server_prune_entry, intern);
     }
-
-    remove_keys = safe_emalloc(capacity, sizeof(zend_string *), 0);
-
-    ZEND_HASH_FOREACH_STR_KEY_VAL(&intern->connections, key, entry)
-    {
-        king_ws_state *state = Z_TYPE_P(entry) == IS_PTR
-            ? (king_ws_state *) Z_PTR_P(entry)
-            : NULL;
-
-        if (key == NULL) {
-            continue;
-        }
-
-        if (state == NULL || state->closed || state->state == KING_WS_STATE_CLOSED) {
-            remove_keys[remove_count++] = zend_string_copy(key);
-            if (state != NULL && state->server_owner == intern) {
-                state->server_owner = NULL;
-            }
-        }
-    }
-    ZEND_HASH_FOREACH_END();
-
-    while (remove_count > 0) {
-        remove_count--;
-        zend_hash_del(&intern->connections, remove_keys[remove_count]);
-        zend_string_release(remove_keys[remove_count]);
-    }
-
-    efree(remove_keys);
 }
 
 static zend_result king_websocket_server_registry_attach(
@@ -307,62 +275,7 @@ static zend_result king_websocket_server_send_internal(
     return result;
 }
 
-static zend_result king_websocket_server_broadcast_internal(
-    king_ws_server_object *intern,
-    zend_string *payload,
-    bool is_binary,
-    const char *function_name
-)
-{
-    zval *entry;
-
-    if (intern->closed) {
-        king_websocket_server_set_errorf(
-            "%s() cannot run on a stopped WebSocket server.",
-            function_name
-        );
-        zend_throw_exception_ex(king_ce_runtime_exception, 0, "%s", king_get_error());
-        return FAILURE;
-    }
-
-    king_websocket_server_registry_prune_closed(intern);
-
-    ZEND_HASH_FOREACH_VAL(&intern->connections, entry)
-    {
-        king_ws_state *state = Z_TYPE_P(entry) == IS_PTR
-            ? (king_ws_state *) Z_PTR_P(entry)
-            : NULL;
-
-        if (state == NULL || state->closed || state->state == KING_WS_STATE_CLOSED) {
-            continue;
-        }
-
-        if (
-            king_websocket_state_send(
-                state,
-                payload,
-                is_binary,
-                function_name
-            ) != SUCCESS
-        ) {
-            /* An aborted peer should be pruned, not allowed to poison the remaining fanout. */
-            if (state->closed || state->state == KING_WS_STATE_CLOSED) {
-                if (EG(exception) != NULL) {
-                    zend_clear_exception();
-                }
-                continue;
-            }
-
-            king_websocket_server_registry_prune_closed(intern);
-            return FAILURE;
-        }
-    }
-    ZEND_HASH_FOREACH_END();
-
-    king_websocket_server_registry_prune_closed(intern);
-    king_set_error("");
-    return SUCCESS;
-}
+#include "websocket_broadcast.inc"
 
 static void king_websocket_server_close_active_connections(
     king_ws_server_object *intern,
