@@ -20,6 +20,16 @@ from http3_multiplex_peer import Peer
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def client_tls(cert=None):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    if cert is None:
+        ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    else:
+        ctx.load_verify_locations(cafile=str(cert))
+    return ctx
+
+
 async def h3(port, cert):
     cfg = QuicConfiguration(is_client=True, alpn_protocols=H3_ALPN, server_name="localhost")
     cfg.load_verify_locations(str(cert))
@@ -31,7 +41,7 @@ async def h3(port, cert):
 
 
 def tcp(port, cert, version):
-    cmd = ['/usr/bin/curl', '--noproxy', '*', '--silent', '--show-error', '--max-time', '6',
+    cmd = ['/usr/bin/curl', '--noproxy', '*', '--tlsv1.3', '--silent', '--show-error', '--max-time', '6',
            '--cacert', str(cert), '--resolve', f'localhost:{port}:127.0.0.1', '--http' + version,
            '-i', '--data-binary', 'payload', f'https://localhost:{port}/via?x=1']
     return subprocess.run(cmd, capture_output=True)
@@ -42,7 +52,7 @@ def native_tcp_sessions(port, cert):
     from h2.connection import H2Connection
     from h2.events import DataReceived, StreamEnded, ResponseReceived
 
-    ctx = ssl.create_default_context(cafile=str(cert))
+    ctx = client_tls(cert)
     ctx.set_alpn_protocols(['http/1.1'])
     with socket.create_connection(('127.0.0.1', port), 3) as raw:
         with ctx.wrap_socket(raw, server_hostname='localhost') as tls:
@@ -128,12 +138,12 @@ def exercise(directory):
                 else:
                     with socket.create_connection(('127.0.0.1', port), 2) as raw:
                         try:
-                            with ssl.create_default_context().wrap_socket(raw, server_hostname='localhost'):
+                            with client_tls().wrap_socket(raw, server_hostname='localhost'):
                                 raise AssertionError('untrusted certificate accepted')
                         except ssl.SSLCertVerificationError:
                             pass
                     for enabled, version in [(h1, '1.1'), (h2, '2')]:
-                        ctx = ssl.create_default_context(cafile=str(cert))
+                        ctx = client_tls(cert)
                         ctx.set_alpn_protocols(['h2' if version == '2' else 'http/1.1'])
                         try:
                             with socket.create_connection(('127.0.0.1', port), 2) as raw:
@@ -153,7 +163,7 @@ def exercise(directory):
                     payload = bytes(range(256)) * 1024
                     for enabled, version in [(h1, '1.1'), (h2, '2')]:
                         if enabled:
-                            result = subprocess.run(['/usr/bin/curl', '--noproxy', '*', '--silent', '--show-error',
+                            result = subprocess.run(['/usr/bin/curl', '--noproxy', '*', '--tlsv1.3', '--silent', '--show-error',
                                 '--max-time', '6', '--http' + version, '--cacert', str(cert),
                                 '--resolve', f'localhost:{port}:127.0.0.1', '--data-binary', '@-',
                                 f'https://localhost:{port}/large'], input=payload, capture_output=True)
