@@ -234,7 +234,6 @@ static king_ws_state *king_websocket_server_registry_fetch_state(
     zval *entry;
     king_ws_state *state;
 
-    king_websocket_server_registry_prune_closed(intern);
     entry = zend_hash_find(&intern->connections, connection_id);
     if (entry == NULL || Z_TYPE_P(entry) != IS_PTR) {
         king_websocket_server_set_errorf(
@@ -301,20 +300,11 @@ static zend_result king_websocket_server_send_internal(
         return FAILURE;
     }
 
-    if (
-        king_websocket_state_send(
-            state,
-            payload,
-            is_binary,
-            function_name
-        ) != SUCCESS
-    ) {
-        king_websocket_server_registry_prune_closed(intern);
-        return FAILURE;
+    zend_result result = king_websocket_state_send(state, payload, is_binary, function_name);
+    if (state->closed || state->state == KING_WS_STATE_CLOSED) {
+        king_ws_server_registry_detach(intern, state);
     }
-
-    king_websocket_server_registry_prune_closed(intern);
-    return SUCCESS;
+    return result;
 }
 
 static zend_result king_websocket_server_broadcast_internal(
