@@ -15,6 +15,8 @@ struct king_http3_connection {
 struct _king_server_http3_lsquic_stream_state {
     struct king_tcp_peer *tcp_peer;
     int64_t tcp_deadline;
+    int64_t read_deadline;
+    TAILQ_ENTRY(_king_server_http3_lsquic_stream_state) read_link;
     struct king_http3_connection *connection;
     TAILQ_ENTRY(_king_server_http3_lsquic_stream_state) ready_link;
     TAILQ_ENTRY(_king_server_http3_lsquic_stream_state) wait_link;
@@ -87,8 +89,17 @@ static king_server_http3_lsquic_stream_state_t *king_http3_next_ready(king_serve
     return state;
 }
 
+static void king_http3_end_read(king_server_http3_lsquic_stream_state_t *state)
+{
+    if (state->read_deadline) {
+        TAILQ_REMOVE(&state->runtime->reading_streams, state, read_link);
+        state->read_deadline = 0;
+    }
+}
+
 static void king_server_http3_free_stream_state(king_server_http3_lsquic_stream_state_t *state)
 {
+    king_http3_end_read(state);
     if (state->connection != NULL) {
         if (state->worker_target) *state->worker_target = NULL;
         king_http3_unqueue_stream(state);
@@ -100,6 +111,19 @@ static void king_server_http3_free_stream_state(king_server_http3_lsquic_stream_
         king_server_http3_response_state_dtor(&state->owned_response);
     }
     efree(state);
+}
+
+/* Header sets under construction belong to LSQUIC. Once claimed, their data
+ * belongs to the stream. Detach first so deferred close callbacks see NULL. */
+static void king_http3_expire_read(king_server_http3_lsquic_stream_state_t *state)
+{
+    lsquic_stream_t *stream = state->stream;
+    king_server_http3_lsquic.lsquic_stream_set_ctx_fn(stream, NULL);
+    king_server_http3_free_stream_state(state);
+    king_server_http3_lsquic.lsquic_stream_close_fn(stream);
+    if (king_server_metrics_enabled()) {
+        king_server_metric("king.server.request_read_timeout", KING_METRIC_TYPE_COUNTER, 1);
+    }
 }
 
 typedef struct _king_server_http3_lsquic_header_set {
@@ -559,6 +583,7 @@ static zend_result king_server_http3_lsquic_read_request(
                 if (king_server_http3_lsquic.lsquic_stream_shutdown_fn(stream_state->stream, SHUT_RD) != 0) {
                     return FAILURE;
                 }
+                king_http3_end_read(stream_state);
                 king_http3_queue_stream(stream_state);
             }
             stream_state->complete = true;
@@ -646,6 +671,8 @@ static lsquic_stream_ctx_t *king_server_http3_lsquic_on_new_stream(
         stream_state->connection = connection;
         connection->active_streams++;
         runtime->active_streams++;
+        stream_state->read_deadline = king_server_http3_now_ms() + KING_SERVER_REQUEST_READ_TIMEOUT_MS;
+        TAILQ_INSERT_TAIL(&runtime->reading_streams, stream_state, read_link);
         stream_state->request = &stream_state->owned_request;
         stream_state->response = &stream_state->owned_response;
     } else {
@@ -674,6 +701,11 @@ static void king_server_http3_lsquic_on_read(
     king_server_http3_lsquic_stream_state_t *stream_state =
         king_server_http3_lsquic_stream_state_from_ctx(stream_ctx);
 
+    if (stream_state && stream_state->read_deadline &&
+        king_server_http3_now_ms() >= stream_state->read_deadline) {
+        king_http3_expire_read(stream_state);
+        return;
+    }
     if (king_server_http3_lsquic_read_request(stream_state) != SUCCESS
         && stream_state != NULL
         && stream_state->runtime != NULL) {
@@ -752,6 +784,7 @@ static void king_http3_persistent_reset(lsquic_stream_t *stream, lsquic_stream_c
 {
     king_server_http3_lsquic_stream_state_t *state = king_server_http3_lsquic_stream_state_from_ctx(ctx);
     if (!state) return;
+    king_http3_end_read(state);
     if (state->worker_target) {
         *state->worker_target = NULL;
         state->worker_target = NULL;

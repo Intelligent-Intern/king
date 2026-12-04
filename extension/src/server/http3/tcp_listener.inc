@@ -59,7 +59,7 @@ static king_server_http3_lsquic_stream_state_t *king_tcp_new_stream(king_tcp_pee
         s->runtime = runtime;
         s->connection = &p->queue;
         s->tcp_peer = p;
-        s->tcp_deadline = king_server_http3_now_ms() + 60000;
+        s->tcp_deadline = king_server_http3_now_ms() + KING_SERVER_REQUEST_READ_TIMEOUT_MS;
         if (!p->next_stream_deadline) p->next_stream_deadline = s->tcp_deadline;
         s->request = &s->owned_request;
         s->response = &s->owned_response;

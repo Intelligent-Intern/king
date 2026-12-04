@@ -117,6 +117,7 @@ static zend_result king_server_http3_lsquic_runtime_init(
     if (runtime->persistent) {
         TAILQ_INIT(&runtime->ready_connections);
         TAILQ_INIT(&runtime->waiting_streams);
+        TAILQ_INIT(&runtime->reading_streams);
         runtime->lsquic_settings.es_init_max_streams_bidi = MIN(runtime->lsquic_settings.es_init_max_streams_bidi,
             KING_HTTP3_MAX_STREAMS_PER_CONNECTION);
     }

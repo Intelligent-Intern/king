@@ -36,6 +36,13 @@ King owns both sockets in the same network process and terminates TLS 1.3 with t
 
 The LSQUIC build detects two optional C libraries at configure time. Install the system development package for the desired protocol before building King: `libnghttp2-dev` for HTTP/2 and `libhttp-parser-dev` for HTTP/1.1 on Ubuntu. Dynamically linked builds also need the corresponding runtime libraries. A requested protocol whose parser was absent at build time causes an explicit startup error. The native three-argument HTTP/3 listener API stays UDP-only. Passing the server name as the fourth argument opts the listener into the configured server fallbacks.
 
+Persistent HTTP/3 listeners give each admitted request stream 60 seconds to
+finish sending headers and body. Progress and activity on other streams do
+not extend that deadline. Expiry closes the individual stream, releases its
+application buffers and admission slot, and increments
+`king.server.request_read_timeout` when metrics are enabled. Completed uploads
+leave the read timer before entering the worker queue.
+
 `READY` means the requested sockets are bound and the PHP workers have loaded their bootstrap. A port conflict fails startup and releases the other socket. The TCP network loop currently admits up to 64 connections, with a ten-second handshake deadline and a sixty-second idle timeout. A stream unfinished after sixty seconds expires its connection. Active connections serving successive requests can stay open. HTTP/1.1 supports sequential keep-alive and pipelined requests in order. HTTP/2 supports multiplexed streams and cancellation. The TCP fallback serves HTTP requests with origin-form targets. This implementation does not implement CONNECT tunnels or WebSocket upgrades on the fallback listener.
 
 ## Persistent HTTP/3 listener

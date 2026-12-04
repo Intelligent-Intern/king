@@ -75,6 +75,7 @@
 #define KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES (1024 * 1024)
 #define KING_HTTP3_MAX_STREAMS_PER_CONNECTION 64U
 #define KING_HTTP3_MAX_ACTIVE_STREAMS 128U
+#define KING_SERVER_REQUEST_READ_TIMEOUT_MS 60000
 #define KING_HTTP3_REQUEST_BODY_BUDGET (16U * 1024 * 1024)
 #define KING_SERVER_HTTP3_CLOSE_GRACE_MS 200L
 
@@ -174,6 +175,7 @@ typedef struct _king_server_http3_runtime {
     struct king_http3_worker_pool *workers;
     TAILQ_HEAD(, king_http3_connection) ready_connections;
     TAILQ_HEAD(, _king_server_http3_lsquic_stream_state) waiting_streams;
+    TAILQ_HEAD(, _king_server_http3_lsquic_stream_state) reading_streams;
     unsigned waiting_count;
     unsigned active_streams;
     size_t buffered_request_bytes;
