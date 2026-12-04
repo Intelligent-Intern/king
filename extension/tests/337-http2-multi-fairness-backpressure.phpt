@@ -32,6 +32,8 @@ const sessionIds = new Map();
 const sessionState = new Map();
 let nextConnectionId = 0;
 let handled = 0;
+let releaseBatch;
+const batchReady = new Promise(resolve => { releaseBatch = resolve; });
 
 function getState(session) {
   let state = sessionState.get(session);
@@ -56,7 +58,7 @@ server.on('session', (session) => {
   });
 });
 
-server.on('stream', (stream, headers) => {
+server.on('stream', async (stream, headers) => {
   const state = getState(stream.session);
   const path = headers[':path'] || '/';
   let delayMs = 25;
@@ -64,6 +66,13 @@ server.on('stream', (stream, headers) => {
   state.activeStreams += 1;
   state.maxActiveStreams = Math.max(state.maxActiveStreams, state.activeStreams);
   const activeAtStart = state.activeStreams;
+
+  // Start the relative response delays once the three multiplexed requests
+  // have reached this session. The client's request timeout bounds the wait.
+  if (path !== '/after') {
+    if (state.activeStreams === 3) releaseBatch();
+    await batchReady;
+  }
 
   if (path === '/slow') {
     delayMs = 350;
@@ -114,7 +123,7 @@ server.listen(port, '127.0.0.1', () => {
 JS);
 
     $node = trim((string) shell_exec('command -v node'));
-    $command = escapeshellarg($node) . ' ' . escapeshellarg($script) . ' ' . (int) $port . ' ' . (int) $expectedRequests;
+    $command = [$node, $script, $port, (string) $expectedRequests];
     $process = proc_open($command, [
         1 => ['pipe', 'w'],
         2 => ['pipe', 'w'],
