@@ -25,12 +25,26 @@
 #include "Zend/zend_smart_str.h"
 
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
+#include "ext/standard/php_var.h"
+#include "main/SAPI.h"
+#include "main/fopen_wrappers.h"
+#include "config/cluster_and_process/base_layer.h"
+#include <signal.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <sys/queue.h>
 #include <lsquic.h>
+#include "telemetry/telemetry.h"
+#include "config/open_telemetry/base_layer.h"
 #if LSQUIC_MAJOR_VERSION < 4 || (LSQUIC_MAJOR_VERSION == 4 && LSQUIC_MINOR_VERSION < 9)
 #error "King HTTP/3 requires LSQUIC 4.9.0 or newer"
 #endif
 #include <lsxpack_header.h>
 #include <openssl/ssl.h>
+#include <openssl/err.h>
+#include "config/http2/base_layer.h"
+#include "config/app_http3_websockets_webtransport/base_layer.h"
 #endif
 
 #include <arpa/inet.h>
@@ -41,12 +55,14 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <netdb.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -57,6 +73,9 @@
 #define KING_SERVER_HTTP3_MAX_DATAGRAM_SIZE 1350
 #define KING_SERVER_HTTP3_MAX_HEADER_BYTES  (128 * 1024)
 #define KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES (1024 * 1024)
+#define KING_HTTP3_MAX_STREAMS_PER_CONNECTION 64U
+#define KING_HTTP3_MAX_ACTIVE_STREAMS 128U
+#define KING_HTTP3_REQUEST_BODY_BUDGET (16U * 1024 * 1024)
 #define KING_SERVER_HTTP3_CLOSE_GRACE_MS 200L
 
 typedef struct _king_server_http3_options {
@@ -67,6 +86,9 @@ typedef struct _king_server_http3_options {
     zend_long timeout_ms;
     zend_long quic_cc_initial_cwnd_packets;
     zend_long quic_cc_min_cwnd_packets;
+    kg_server_pqc_policy pqc_policy;
+    const char *classical_groups;
+    bool enable_h1, enable_h2, enable_tcp, allow_h2, advertise_h3;
     bool quic_cc_enable_hystart_plus_plus;
     bool quic_pacing_enable;
     zend_long quic_pacing_max_burst_packets;
@@ -129,7 +151,7 @@ typedef struct _king_server_http3_response_state {
     zend_string *body;
     uint64_t stream_id;
     size_t body_offset;
-    zend_long close_grace_deadline_ms;
+    int64_t close_grace_deadline_ms;
     bool initialized;
     bool headers_sent;
     bool goaway_sent;
@@ -144,6 +166,18 @@ typedef struct _king_server_http3_runtime {
     socklen_t peer_addr_len;
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
     bool lsquic_backend_active;
+    bool lsquic_write_blocked;
+    bool persistent;
+    bool polling;
+    int64_t next_metric_tick_ms;
+    struct king_tcp_server *tcp;
+    struct king_http3_worker_pool *workers;
+    TAILQ_HEAD(, king_http3_connection) ready_connections;
+    TAILQ_HEAD(, _king_server_http3_lsquic_stream_state) waiting_streams;
+    unsigned waiting_count;
+    unsigned active_streams;
+    size_t buffered_request_bytes;
+    size_t worker_response_bytes;
     struct lsquic_engine_settings lsquic_settings;
     struct lsquic_engine_api lsquic_api;
     lsquic_engine_t *lsquic_engine;
@@ -192,6 +226,9 @@ typedef struct _king_server_http3_lsquic_api {
     void (*lsquic_conn_close_fn)(void *);
     void *(*lsquic_conn_get_ctx_fn)(const void *);
     void (*lsquic_conn_set_ctx_fn)(void *, void *);
+#if defined(KING_HTTP3_BACKEND_LSQUIC)
+    lsquic_conn_t *(*lsquic_stream_conn_fn)(const lsquic_stream_t *);
+#endif
     int (*lsquic_stream_send_headers_fn)(void *, const void *, int);
     void *(*lsquic_stream_get_hset_fn)(void *);
     ssize_t (*lsquic_stream_write_fn)(void *, const void *, size_t);
@@ -216,6 +253,7 @@ static king_server_http3_lsquic_api_t king_server_http3_lsquic = {0};
 #include "http3/options_and_runtime.inc"
 #include "http3/request_response.inc"
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
+#include "http3/server_metrics.inc"
 #include "http3/lsquic_tls.inc"
 #include "http3/lsquic_stream_runtime.inc"
 #include "http3/lsquic_option_diagnostics.inc"
@@ -223,3 +261,4 @@ static king_server_http3_lsquic_api_t king_server_http3_lsquic = {0};
 #include "http3/lsquic_listen_once.inc"
 #endif
 #include "http3/listen_once_api.inc"
+#include "http3/listener_api.inc"

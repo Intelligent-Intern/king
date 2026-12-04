@@ -354,8 +354,13 @@ apply_native_openssl_flags() {
     local openssl_library_dir="${KING_OPENSSL_LIBRARY_DIR:-}"
 
     if [[ -n "${lsquic_runtime_prefix}" ]]; then
-        openssl_include_dir="${openssl_include_dir:-${lsquic_runtime_prefix}/boringssl/include}"
+        openssl_include_dir="${openssl_include_dir:-${lsquic_runtime_prefix}/include/boringssl}"
         openssl_library_dir="${openssl_library_dir:-${lsquic_runtime_prefix}/boringssl/lib}"
+        if [[ ! -f "${openssl_include_dir}/openssl/base.h" ]] ||
+            ! grep -Eq '^#define[[:space:]]+OPENSSL_IS_BORINGSSL' "${openssl_include_dir}/openssl/base.h"; then
+            echo "LSQUIC requires BoringSSL headers at ${openssl_include_dir}; refusing to use a different TLS provider." >&2
+            return 1
+        fi
     fi
 
     openssl_cflags="$(

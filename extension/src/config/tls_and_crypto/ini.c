@@ -75,7 +75,17 @@ static ZEND_INI_MH(OnUpdateTlsMinVersion)
     return SUCCESS;
 }
 
+/* Keep invalid system values in the snapshot. Returning FAILURE here could
+ * cause PHP to restore the default and start a weaker listener on a typo. */
+static ZEND_INI_MH(OnUpdateServerPqcPolicy)
+{
+    king_tls_and_crypto_config.server_pqc_policy = kg_server_pqc_parse(new_value);
+    return SUCCESS;
+}
+
 PHP_INI_BEGIN()
+    ZEND_INI_ENTRY_EX("king.tls_server_pqc_policy", "preferred", PHP_INI_SYSTEM,
+        OnUpdateServerPqcPolicy, NULL)
     STD_PHP_INI_ENTRY("king.tls_verify_peer", "1", PHP_INI_SYSTEM, OnUpdateBool,
         tls_verify_peer, kg_tls_and_crypto_config_t, king_tls_and_crypto_config)
     ZEND_INI_ENTRY_EX("king.tls_verify_depth", "10", PHP_INI_SYSTEM,

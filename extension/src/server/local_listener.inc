@@ -52,11 +52,13 @@ static void king_server_local_set_string(
 static zend_result king_server_local_apply_config(
     king_client_session_t *session,
     zval *config,
-    uint32_t config_arg_num
+    uint32_t config_arg_num,
+    kg_server_pqc_policy *policy
 )
 {
     king_cfg_t *cfg = NULL;
 
+    *policy = king_tls_and_crypto_config.server_pqc_policy;
     if (config == NULL || Z_TYPE_P(config) == IS_NULL) {
         return SUCCESS;
     }
@@ -67,6 +69,7 @@ static zend_result king_server_local_apply_config(
             return FAILURE;
         }
 
+        *policy = cfg->tls.server_pqc_policy;
         king_client_session_apply_config_resource(session, cfg);
         session->config_binding = "inline_array";
         session->config_option_count = zend_hash_num_elements(Z_ARRVAL_P(config));
@@ -83,6 +86,7 @@ static zend_result king_server_local_apply_config(
         return FAILURE;
     }
 
+    *policy = cfg->tls.server_pqc_policy;
     king_client_session_apply_config_resource(session, cfg);
     return SUCCESS;
 }
@@ -157,7 +161,16 @@ static king_client_session_t *king_server_local_open_session(
     king_client_session_init_config_state(session);
     king_server_session_prepare(session);
 
-    if (king_server_local_apply_config(session, config, config_arg_num) != SUCCESS) {
+    kg_server_pqc_policy policy;
+    if (king_server_local_apply_config(session, config, config_arg_num, &policy) != SUCCESS) {
+        king_client_session_free(session);
+        return NULL;
+    }
+
+    if (policy == KG_SERVER_PQC_INVALID || king_tls_and_crypto_config.server_pqc_policy == KG_SERVER_PQC_INVALID ||
+        ((policy == KG_SERVER_PQC_REQUIRED || king_tls_and_crypto_config.server_pqc_policy == KG_SERVER_PQC_REQUIRED) &&
+         strcmp(transport_backend, "server_http3_socket") != 0)) {
+        king_server_local_set_errorf("%s() cannot enforce the configured server PQC policy on this transport.", function_name);
         king_client_session_free(session);
         return NULL;
     }

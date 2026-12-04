@@ -131,3 +131,20 @@ final class InstrumentedInvoiceSubmitter
     }
 }
 ```
+
+## Native web server metrics
+
+With `king.otel_enable` and `king.otel_metrics_enable` enabled, the server records the following in the existing process-local metric registry. An embedded network loop can retrieve them with `king_telemetry_get_metrics()`. Keep network exporters outside the request scheduling loop.
+
+| Metric name or prefix | Meaning |
+| --- | --- |
+| `king.server.queue_wait_ms` | Histogram of elapsed monotonic time from a completed request entering the ready queue to its removal for dispatch. |
+| `king.server.queue_expired` | Requests dropped upon reaching their queue deadline. |
+| `king.server.loop_lag_ms` | Histogram of lateness of a 250 ms network-loop heartbeat. An idle poll is bounded by the heartbeat deadline. |
+| `king.server.tls.hybrid_available` | The built server provider can configure X25519MLKEM768. |
+| `king.server.tls.<transport>.<policy>.<group>.full` or `.resumption_psk` | Completed handshake count with group reported by the pinned BoringSSL session. Transport is `tcp` or `quic`. |
+| `king.server.tls.<transport>.preferred.classical_fallback` | Completed preferred-policy handshakes with a negotiated classical group. |
+| `king.server.tls.<transport>.<policy>.certificate_verify.<algorithm>` | Count of outgoing TLS CertificateVerify messages observed on the wire path. A signature can be sent before a handshake fails. Resumption can authenticate with a PSK. |
+| `king.server.tls.<transport>.<policy>.handshake_fatal_alert` | Fatal TLS alerts observed during the handshake. Pre-TLS drops, timeouts without an alert and post-handshake disconnects are outside this metric. |
+
+To inspect a live `bin/king-webserver`, set `KING_SERVER_METRICS_SOCKET` to an operator-owned local Unix datagram path in a private directory. Bind a datagram receiver there and send SIGUSR1 to the network process. It sends a best-effort JSON snapshot of the latest values, including cumulative counters, without flushing the registry. A full or absent receiver drops the sample. Histograms use King's aggregate export path for count, range and sum. Metric names contain only server-defined dimensions and provider-defined algorithm names.

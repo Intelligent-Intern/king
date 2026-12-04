@@ -502,19 +502,6 @@ PHP_METHOD(King_WebSocket_Server, accept)
         RETURN_THROWS();
     }
 
-    if (
-        king_websocket_server_open_listener(
-            intern,
-            "WebSocket\\Server::accept"
-        ) != SUCCESS
-    ) {
-        king_websocket_server_throw_last_error(
-            king_ce_ws_connection_error,
-            "WebSocket\\Server::accept() failed to open the active listener."
-        );
-        RETURN_THROWS();
-    }
-
     session = king_server_local_open_session(
         "WebSocket\\Server::accept",
         ZSTR_VAL(intern->host),
@@ -535,6 +522,19 @@ PHP_METHOD(King_WebSocket_Server, accept)
             "WebSocket\\Server::accept() failed to open the active server session."
         );
         RETURN_THROWS();
+    }
+
+    if (
+        king_websocket_server_open_listener(
+            intern,
+            "WebSocket\\Server::accept"
+        ) != SUCCESS
+    ) {
+        king_websocket_server_throw_last_error(
+            king_ce_ws_connection_error,
+            "WebSocket\\Server::accept() failed to open the active listener."
+        );
+        goto fail_cleanup;
     }
 
     accept_deadline_ms = king_server_http1_now_ms()

@@ -111,6 +111,7 @@ apt-get "${APT_RETRY_OPTIONS[@]}" update
 # untouched. Refresh all installed packages before producing runtime images.
 apt-get "${APT_RETRY_OPTIONS[@]}" upgrade -y --no-install-recommends
 apt-get install -y --no-install-recommends \
+    libhttp-parser2.9 libnghttp2-14 \
     "php${PHP_VERSION}-cli" \
     "php${PHP_VERSION}-curl" \
     "php${PHP_VERSION}-mbstring" \

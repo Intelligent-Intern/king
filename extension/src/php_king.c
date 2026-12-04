@@ -27,6 +27,7 @@
 #include "php_ini.h"
 #include "ext/standard/info.h"
 #include "zend_exceptions.h"
+#include "zend_attributes.h"
 #include "zend_object_handlers.h"
 
 #include "php_king.h"

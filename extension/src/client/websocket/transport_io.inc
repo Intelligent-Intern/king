@@ -312,6 +312,15 @@ static zend_result king_websocket_send_frame(
         }
     }
 
+    /* Server control frames and small updates fit in a single short frame.
+     * Submit header and payload together so a peer can act on the first write. */
+    if (!mask_outgoing && payload_len > 0 && payload_len <= 125) {
+        unsigned char frame[2 + 125];
+        memcpy(frame, header, 2);
+        memcpy(frame + 2, payload, payload_len);
+        return king_websocket_write_all(state, frame, 2 + payload_len, function_name);
+    }
+
     if (king_websocket_write_all(state, header, header_len, function_name) != SUCCESS) {
         return FAILURE;
     }

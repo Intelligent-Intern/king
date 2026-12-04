@@ -554,6 +554,28 @@ void king_object_store_build_meta_path(char *dest, size_t dest_len, const char *
         king_object_store_runtime.config.storage_root_path, object_id);
 }
 
+/* Called with the existing object mutation lock held, after the two atomic
+ * renames. The root must already be durably provisioned by the operator. */
+int king_object_store_sync_local_object(const char *object_id)
+{
+    char metadata[256];
+    int dir = open(king_object_store_runtime.config.storage_root_path, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (dir < 0) return FAILURE;
+    snprintf(metadata, sizeof(metadata), "%s.meta", object_id);
+    const char *names[] = {object_id, metadata};
+    int result = SUCCESS;
+    for (size_t i = 0; i < 2; ++i) {
+        int fd = openat(dir, names[i], O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) { result = FAILURE; break; }
+        if (fsync(fd) != 0) result = FAILURE;
+        close(fd);
+        if (result != SUCCESS) break;
+    }
+    if (result == SUCCESS && fsync(dir) != 0) result = FAILURE;
+    close(dir);
+    return result;
+}
+
 /*
  * Simple text key=value format, one entry per line:
  *   object_id=<str>\n

@@ -16,6 +16,8 @@ packages=(
   clang
   cmake
   libssl-dev
+  libhttp-parser-dev
+  libnghttp2-dev
   libcurl4-openssl-dev
   libtool
   ninja-build
@@ -35,12 +37,17 @@ dependencies_present() {
     fi
   done
 
-  for pkg in libcurl openssl zlib; do
+  for pkg in libcurl libnghttp2 openssl zlib; do
     if ! pkg-config --exists "${pkg}" >/dev/null 2>&1; then
       echo "[ci-deps] missing pkg-config dependency: ${pkg}" >&2
       missing=1
     fi
   done
+
+  if ! printf '#include <http_parser.h>\n' | cc -E -x c - >/dev/null 2>&1; then
+    echo "[ci-deps] missing http_parser.h" >&2
+    missing=1
+  fi
 
   return "${missing}"
 }

@@ -349,6 +349,7 @@ Platform: \`${OS_NAME}/${ARCH_NAME}\`
 
 - \`modules/king.so\`
 - \`runtime/liblsquic.so\`
+- \`bin/king-webserver\`
 - \`bin/smoke.sh\`
 - \`bin/smoke.php\`
 - \`manifest.json\`
@@ -496,6 +497,7 @@ $dependencyProvenance = [
 
 foreach ([
     'SHA256SUMS',
+    'bin/king-webserver',
     'bin/smoke.php',
     'bin/smoke.sh',
     'docs/INSTALL.md',
@@ -564,6 +566,7 @@ write_inner_checksums() {
     (
         cd "${package_root}"
         sha256sum \
+            bin/king-webserver \
             bin/smoke.php \
             bin/smoke.sh \
             docs/INSTALL.md \
@@ -592,6 +595,7 @@ package_once() {
     install -m 0644 "${PROFILE_DIR}/king.so" "${package_root}/modules/king.so"
     install -m 0644 "${PROFILE_DIR}/runtime/liblsquic.so" "${package_root}/runtime/liblsquic.so"
 
+    install -m 0755 "${ROOT_DIR}/bin/king-webserver" "${package_root}/bin/king-webserver"
     generate_smoke_script "${package_root}/bin/smoke.sh"
     install_runtime_smoke_script "${package_root}/bin/smoke.php"
     generate_install_doc "${package_root}/docs/INSTALL.md"

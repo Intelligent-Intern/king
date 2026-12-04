@@ -7,6 +7,10 @@ static zend_result king_config_object_snapshot_read(
         return SUCCESS;
     }
 
+    if (zend_string_equals_literal(canonical_key, "tls.server_pqc_policy")) {
+        ZVAL_STRING(return_value, kg_server_pqc_name(cfg->tls.server_pqc_policy));
+        return SUCCESS;
+    }
     if (zend_string_equals_cstr(canonical_key, "tls.verify_peer", sizeof("tls.verify_peer") - 1)) {
         ZVAL_BOOL(return_value, cfg->tls.tls_verify_peer);
         return SUCCESS;
@@ -25,6 +29,31 @@ static zend_result king_config_object_snapshot_read(
         )
     ) {
         ZVAL_LONG(return_value, cfg->http2.max_concurrent_streams);
+        return SUCCESS;
+    }
+
+    if (zend_string_equals_literal(canonical_key, "tcp.server_http2_fallback")) {
+        ZVAL_BOOL(return_value, cfg->tcp.server_http2_fallback);
+        return SUCCESS;
+    }
+
+    if (zend_string_equals_literal(canonical_key, "tcp.server_http1_fallback")) {
+        ZVAL_BOOL(return_value, cfg->tcp.server_http1_fallback);
+        return SUCCESS;
+    }
+
+    if (zend_string_equals_literal(canonical_key, "tls.default_cert_file")) {
+        ZVAL_STRING(return_value, cfg->tls.tls_default_cert_file);
+        return SUCCESS;
+    }
+
+    if (zend_string_equals_literal(canonical_key, "tls.default_key_file")) {
+        ZVAL_STRING(return_value, cfg->tls.tls_default_key_file);
+        return SUCCESS;
+    }
+
+    if (zend_string_equals_literal(canonical_key, "tls.default_ca_file")) {
+        ZVAL_STRING(return_value, cfg->tls.tls_default_ca_file);
         return SUCCESS;
     }
 

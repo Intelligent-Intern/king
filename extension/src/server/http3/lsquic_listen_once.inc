@@ -17,7 +17,7 @@ static zend_result king_server_http3_listen_once_lsquic(
 )
 {
     const char *function_name = "king_http3_server_listen_once";
-    zend_long deadline_ms;
+    int64_t deadline_ms;
 
     if (king_server_http3_ensure_lsquic_ready() != SUCCESS) {
         king_server_local_set_errorf(
@@ -132,7 +132,10 @@ static zend_result king_server_http3_listen_once_lsquic(
             if (king_server_http3_lsquic_runtime_process_egress(runtime, function_name) != SUCCESS) {
                 return FAILURE;
             }
-            return SUCCESS;
+            if (!runtime->lsquic_write_blocked
+                && !king_server_http3_lsquic.lsquic_engine_has_unsent_packets_fn(runtime->lsquic_engine)) {
+                return SUCCESS;
+            }
         }
 
         poll_timeout_ms = deadline_ms - king_server_http3_now_ms();
@@ -146,7 +149,7 @@ static zend_result king_server_http3_listen_once_lsquic(
 
         memset(&pfd, 0, sizeof(pfd));
         pfd.fd = runtime->socket_fd;
-        pfd.events = POLLIN;
+        pfd.events = POLLIN | (runtime->lsquic_write_blocked ? POLLOUT : 0);
 
         poll_rc = poll(&pfd, 1, (int) poll_timeout_ms);
         if (poll_rc < 0) {
@@ -167,12 +170,16 @@ static zend_result king_server_http3_listen_once_lsquic(
         }
 
         if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0
-            && (pfd.revents & POLLIN) == 0) {
+            && (pfd.revents & (POLLIN | POLLOUT)) == 0) {
             king_server_local_set_errorf(
                 "%s() received an error event while polling the LSQUIC HTTP/3 listener socket.",
                 function_name
             );
             return FAILURE;
+        }
+
+        if ((pfd.revents & POLLOUT) != 0) {
+            runtime->lsquic_write_blocked = false;
         }
 
         if ((pfd.revents & POLLIN) != 0) {

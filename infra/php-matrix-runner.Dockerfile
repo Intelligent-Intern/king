@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         clang \
         cmake \
         git \
-        libcurl4-openssl-dev \
+        libhttp-parser-dev libnghttp2-dev libcurl4-openssl-dev \
         libssl-dev \
         libtool \
         ninja-build \

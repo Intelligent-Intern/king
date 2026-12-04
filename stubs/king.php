@@ -572,6 +572,13 @@ namespace {
      */
     function king_http3_server_listen(string $host, int $port, mixed $config, callable $handler): bool {}
 
+    /** Open an exclusive UDP listener. Returns a resource, or false on startup failure. */
+    function king_http3_server_open(string $host, int $port, mixed $config, ?string $serverName = null): mixed {}
+    function king_http3_server_start_workers(mixed $listener, string $bootstrap, ?int $count = null): bool {}
+    function king_http3_server_worker(string $bootstrap): bool {}
+    function king_http3_server_poll(mixed $listener, ?callable $handler = null, int $timeout_ms = 1000): bool {}
+    function king_http3_server_close(mixed $listener): void {}
+
     /**
      * Active one-shot on-wire HTTP/3 listener leaf.
      * Binds a real UDP socket, accepts exactly one QUIC connection, drives one
@@ -3193,4 +3200,36 @@ namespace King\RTP {
 
         public function isClosed(): bool {}
     }
+}
+
+namespace {
+/** Reports application-level cryptographic provider capabilities. */
+function king_pqc_capabilities(): array {}
+
+/** Returns whether the active King build includes BoringSSL X-Wing. */
+function king_pqc_xwing_available(): bool {}
+
+/** @return array{public_key: string, private_key: string} Binary keys. Treat private_key as secret. */
+function king_pqc_xwing_keypair(): array {}
+
+/** @return array{ciphertext: string, shared_secret: string} Binary ciphertext and secret. */
+function king_pqc_xwing_encapsulate(string $public_key): array {}
+
+/** Returns a binary 32-byte shared secret. */
+function king_pqc_xwing_decapsulate(#[\SensitiveParameter] string $private_key, string $ciphertext): string {}
+
+/** @return array{public_key: string, private_seed: string} Binary public key and 64-byte private seed. */
+function king_pqc_mlkem_keypair(int $level): array {}
+
+/** @return array{ciphertext: string, shared_secret: string} Binary ciphertext and secret. */
+function king_pqc_mlkem_encapsulate(int $level, string $public_key): array {}
+
+/** Returns a binary 32-byte shared secret. */
+function king_pqc_mlkem_decapsulate(int $level, #[\SensitiveParameter] string $private_seed, string $ciphertext): string {}
+
+/** @return array{public_key: string, private_seed: string} Binary public key and 32-byte private seed. */
+function king_pqc_mldsa_keypair(int $level): array {}
+function king_pqc_mldsa_sign(int $level, #[\SensitiveParameter] string $private_seed, string $message, string $context = ""): string {}
+function king_pqc_mldsa_verify(int $level, string $public_key, string $message, string $signature, string $context = ""): bool {}
+
 }

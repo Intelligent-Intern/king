@@ -217,6 +217,7 @@ PHP_FUNCTION(king_object_store_get_metadata);
 
 int king_object_store_init_system(king_object_store_config_t *config);
 void king_object_store_shutdown_system(void);
+int king_object_store_sync_local_object(const char *object_id);
 int king_object_store_write_object(const char *object_id, const void *data, size_t data_size, const king_object_metadata_t *metadata);
 int king_object_store_write_object_from_file(
     const char *object_id,

@@ -16,7 +16,7 @@ static zend_long king_server_http3_lsquic_poll_timeout_ms(
         return 0;
     }
 
-    return (zend_long) ((diff_us + 999) / 1000);
+    return (zend_long) (diff_us / 1000 + (diff_us % 1000 != 0));
 }
 
 static zend_result king_server_http3_lsquic_runtime_process_egress(
@@ -34,7 +34,8 @@ static zend_result king_server_http3_lsquic_runtime_process_egress(
     }
 
     king_server_http3_lsquic.lsquic_engine_process_conns_fn(runtime->lsquic_engine);
-    while (king_server_http3_lsquic.lsquic_engine_has_unsent_packets_fn(runtime->lsquic_engine)) {
+    while (!runtime->lsquic_write_blocked
+        && king_server_http3_lsquic.lsquic_engine_has_unsent_packets_fn(runtime->lsquic_engine)) {
         king_server_http3_lsquic.lsquic_engine_send_unsent_packets_fn(runtime->lsquic_engine);
         if (++guard > 1024) {
             king_server_local_set_errorf(
@@ -113,6 +114,14 @@ static zend_result king_server_http3_lsquic_runtime_init(
     runtime->lsquic_settings.es_max_header_list_size = KING_SERVER_HTTP3_MAX_HEADER_BYTES;
     runtime->lsquic_settings.es_max_header_sets = LSQUIC_DF_MAX_HEADER_SETS_SERVER;
     runtime->lsquic_settings.es_max_udp_payload_size_rx = KING_SERVER_HTTP3_MAX_DATAGRAM_SIZE;
+    if (runtime->persistent) {
+        TAILQ_INIT(&runtime->ready_connections);
+        TAILQ_INIT(&runtime->waiting_streams);
+        runtime->lsquic_settings.es_init_max_streams_bidi = MIN(runtime->lsquic_settings.es_init_max_streams_bidi,
+            KING_HTTP3_MAX_STREAMS_PER_CONNECTION);
+    }
+    /* Only these standardized IETF versions use our h3 TLS context. */
+    runtime->lsquic_settings.es_versions &= (1u << LSQVER_I001) | (1u << LSQVER_I002);
     runtime->lsquic_settings.es_allow_migration = 0;
     runtime->lsquic_settings.es_support_push = 0;
 
@@ -133,7 +142,8 @@ static zend_result king_server_http3_lsquic_runtime_init(
 
     memset(&runtime->lsquic_api, 0, sizeof(runtime->lsquic_api));
     runtime->lsquic_api.ea_settings = &runtime->lsquic_settings;
-    runtime->lsquic_api.ea_stream_if = &king_server_http3_lsquic_stream_if;
+    runtime->lsquic_api.ea_stream_if = runtime->persistent
+        ? &king_http3_persistent_stream_if : &king_server_http3_lsquic_stream_if;
     runtime->lsquic_api.ea_stream_if_ctx = runtime;
     runtime->lsquic_api.ea_packets_out = king_server_http3_lsquic_packets_out;
     runtime->lsquic_api.ea_packets_out_ctx = runtime;

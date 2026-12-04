@@ -3,9 +3,15 @@ static void king_config_object_snapshot_to_array(zval *target, king_cfg_t *cfg)
     array_init(target);
 
     king_config_object_add_quic_snapshot(target, &cfg->quic);
+    add_assoc_string(target, "tls.server_pqc_policy", (char *)kg_server_pqc_name(cfg->tls.server_pqc_policy));
     add_assoc_bool(target, "tls.verify_peer", cfg->tls.tls_verify_peer);
     add_assoc_bool(target, "http2.enable", cfg->http2.enable);
     add_assoc_long(target, "http2.max_concurrent_streams", cfg->http2.max_concurrent_streams);
+    add_assoc_bool(target, "tcp.server_http2_fallback", cfg->tcp.server_http2_fallback);
+    add_assoc_bool(target, "tcp.server_http1_fallback", cfg->tcp.server_http1_fallback);
+    add_assoc_string(target, "tls.default_cert_file", cfg->tls.tls_default_cert_file);
+    add_assoc_string(target, "tls.default_key_file", cfg->tls.tls_default_key_file);
+    add_assoc_string(target, "tls.default_ca_file", cfg->tls.tls_default_ca_file);
     add_assoc_bool(target, "tcp.enable", cfg->tcp.enable);
     add_assoc_string(
         target,

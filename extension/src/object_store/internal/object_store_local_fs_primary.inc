@@ -199,9 +199,7 @@ int king_object_store_local_fs_write(
         1
     );
 
-    king_object_store_meta_write(object_id, &final_metadata);
-
-    return SUCCESS;
+    return king_object_store_meta_write(object_id, &final_metadata);
 }
 
 int king_object_store_local_fs_write_from_file(

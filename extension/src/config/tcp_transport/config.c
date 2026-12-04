@@ -62,6 +62,10 @@ int kg_config_tcp_transport_apply_userland_config_to(
             if (tcp_apply_bool(value, "tcp_enable", &target->enable) != SUCCESS) {
                 return FAILURE;
             }
+        } else if (zend_string_equals_literal(key, "tcp_server_http2_fallback")) {
+            if (tcp_apply_bool(value, "tcp_server_http2_fallback", &target->server_http2_fallback) != SUCCESS) return FAILURE;
+        } else if (zend_string_equals_literal(key, "tcp_server_http1_fallback")) {
+            if (tcp_apply_bool(value, "tcp_server_http1_fallback", &target->server_http1_fallback) != SUCCESS) return FAILURE;
         } else if (zend_string_equals_literal(key, "tcp_reuse_port_enable")) {
             if (tcp_apply_bool(value, "tcp_reuse_port_enable", &target->reuse_port_enable) != SUCCESS) {
                 return FAILURE;
