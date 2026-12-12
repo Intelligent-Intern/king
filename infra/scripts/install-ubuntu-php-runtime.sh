@@ -121,8 +121,12 @@ apt-get install -y --no-install-recommends \
 
 # Check the final installed packages, including dependencies first pulled in by PHP.
 security_floors=(
-    'libc6 2.39-0ubuntu8.12'
-    'libc-bin 2.39-0ubuntu8.12'
+    'libc6 2.39-0ubuntu8.13'
+    'libc-bin 2.39-0ubuntu8.13'
+    'gcc-14-base 14.2.0-4ubuntu2~24.04.2'
+    'libgcc-s1 14.2.0-4ubuntu2~24.04.2'
+    'libstdc++6 14.2.0-4ubuntu2~24.04.2'
+    'libzstd1 1.5.5+dfsg2-2ubuntu0.1'
     'libpcre2-8-0 10.42-4ubuntu2.2'
     'libgssapi-krb5-2 1.20.1-6ubuntu2.12'
     'libk5crypto3 1.20.1-6ubuntu2.12'
