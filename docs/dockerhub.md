@@ -1,10 +1,10 @@
-# King PHP runtime 1.2.2
+# King PHP runtime 1.2.3
 
-King 1.2.2 refreshes Ubuntu security packages, including glibc. It also bounds WebSocket broadcast work, looks up targeted peers directly, and enforces a deadline for incomplete HTTP/3 streams. It includes the persistent HTTP/3 server, configurable HTTP/2 and HTTP/1.1 listeners, and the hybrid key-exchange policy introduced in 1.2.0. The image bundles PHP 8.5.12 or later for Linux amd64 and arm64.
+King 1.2.3 updates the Ubuntu runtime packages `dpkg` and `perl-base` on Linux amd64 and arm64. The image includes PHP 8.5.12 or later. The King API and IIBIN wire format are unchanged from 1.2.2.
 
 ```bash
-docker pull intelligentintern/king:v1.2.2
-docker run --rm intelligentintern/king:v1.2.2 \
+docker pull intelligentintern/king:v1.2.3
+docker run --rm intelligentintern/king:v1.2.3 \
   php -r 'echo "PHP ", PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
 ```
 
@@ -22,7 +22,7 @@ must be recreated after pulling the update.
   integers or canonical decimal strings above `PHP_INT_MAX`.
 - UTF-8, finite-number and field-tag validation aligned with the Python and
   JavaScript schema codecs.
-- PHP 8.5.12 or later runtime and an explicit King 1.2.2 version inside the image.
+- PHP 8.5.12 or later runtime and an explicit King 1.2.3 version inside the image.
 - Migration notes in `/opt/king/package/docs/IIBIN-MIGRATION.md`.
 
 **Legacy JavaScript 1.x payloads use different formats.** Use its matching
@@ -39,7 +39,7 @@ the King binary loaded by PHP; pull and recreate this runtime separately.
 ## Example
 
 ```bash
-docker run --rm intelligentintern/king:v1.2.2 php -r '
+docker run --rm intelligentintern/king:v1.2.3 php -r '
 King\IIBIN::defineSchema("Counter", [
     "value" => ["tag" => 1, "type" => "uint64"],
 ]);
