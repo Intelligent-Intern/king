@@ -122,7 +122,10 @@ apt-get install -y --no-install-recommends \
 # Check the final installed packages, including dependencies first pulled in by PHP.
 security_floors=(
     'dpkg 1.22.6ubuntu6.7'
-    'perl-base 5.38.2-3.2ubuntu0.8'
+    'perl-base 5.38.2-3.2ubuntu0.9'
+    'curl 8.5.0-2ubuntu10.17'
+    'libcurl4t64 8.5.0-2ubuntu10.17'
+    'libcurl3t64-gnutls 8.5.0-2ubuntu10.17'
     'libc6 2.39-0ubuntu8.13'
     'libc-bin 2.39-0ubuntu8.13'
     'gcc-14-base 14.2.0-4ubuntu2~24.04.2'
