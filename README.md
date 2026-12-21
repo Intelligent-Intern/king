@@ -34,13 +34,9 @@ If you do not have a Hetzner account yet, it is time to fix that. Use the
 [Hetzner Cloud referral link](https://hetzner.cloud/?ref=VYfKUSIni63u) and you
 help support the live infrastructure tests that keep King honest.
 
-## Live demo: motorway traffic control
+## Chirper database workload
 
-Watch vehicles respond to lane closures and queues on a shared simulation. King streams IIBIN updates to browser viewers over WebSocket. [Open the live motorway](https://benchmark.debugteam.de/) · [Watch the walkthrough on YouTube](https://youtu.be/E2VtDT7-oh8).
-
-[![Watch PHP used as a backend for traffic jam control](https://i.ytimg.com/vi/E2VtDT7-oh8/hqdefault.jpg)](https://youtu.be/E2VtDT7-oh8)
-
-On the separate Chirper database workload, King served **7,494 requests/s** over HTTP/3 when the server and PostgreSQL shared one logical CPU, and **18,470 requests/s** with one CPU for King and four for PostgreSQL. The benchmark-specific PostgreSQL extension encoded the response as IIBIN. Medians are from six runs on an i9-13900HX using the development build preceding v1.2.0. [Workload and reference measurements](docs/chirper-benchmark.md).
+On the Chirper database workload, King served **7,494 requests/s** over HTTP/3 when the server and PostgreSQL shared one logical CPU, and **18,470 requests/s** with one CPU for King and four for PostgreSQL. The benchmark-specific PostgreSQL extension encoded the response as IIBIN. Medians are from six runs on an i9-13900HX using the development build preceding v1.2.0. [Workload and reference measurements](docs/chirper-benchmark.md).
 
 ## How To Install And Run It
 
