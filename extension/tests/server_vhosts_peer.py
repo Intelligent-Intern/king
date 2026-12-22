@@ -153,6 +153,7 @@ return static function(array $request):array {
                 time.sleep(.01)
             assert not list(spool.iterdir())
         ctx = ssl.create_default_context(cafile=str(tmp / "one.crt"))
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
         ctx.set_alpn_protocols(["http/1.1"])
         with ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=3),
                              server_hostname="one.test") as ws:
