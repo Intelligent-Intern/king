@@ -68,6 +68,11 @@ That gives you the extension plus the matching QUIC runtime artifacts for the
 local release profile. If you only want the extension build, use
 [`./infra/scripts/build-extension.sh`](./infra/scripts/build-extension.sh).
 
+For binary archives, check the PHP build version in `docs/INSTALL.md`. Older
+PHP patch releases can lack required symbols even with a matching PHP API
+number. Install `libhttp-parser2.9` and `libnghttp2-14` on Ubuntu for the
+packaged HTTPS listener. The runtime images include both libraries.
+
 King also ships a
 [PIE](https://github.com/php/pie) install path. PIE is the successor to PECL.
 Tagged releases that publish the matching PIE source asset can be installed

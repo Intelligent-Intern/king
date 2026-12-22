@@ -420,6 +420,8 @@ jobs:
 
       - name: Verify release-artifact supply-chain integrity
         working-directory: extension
+        env:
+          KING_VERIFY_PACKAGE_TCP: '1'
         run: ../infra/scripts/verify-release-supply-chain.sh --archive "${{ steps.package.outputs.archive_path }}" --expected-git-commit "$(git rev-parse HEAD)"
 
       - name: Verify packaged clean-host install path
