@@ -26,6 +26,8 @@
 
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
 #include "ext/standard/php_var.h"
+#include "ext/standard/base64.h"
+#include "server/websocket.h"
 #include "main/SAPI.h"
 #include "main/fopen_wrappers.h"
 #include "config/cluster_and_process/base_layer.h"
@@ -179,6 +181,7 @@ typedef struct _king_server_http3_runtime {
     unsigned waiting_count;
     unsigned active_streams;
     size_t buffered_request_bytes;
+    size_t spooled_request_bytes;
     size_t worker_response_bytes;
     struct lsquic_engine_settings lsquic_settings;
     struct lsquic_engine_api lsquic_api;

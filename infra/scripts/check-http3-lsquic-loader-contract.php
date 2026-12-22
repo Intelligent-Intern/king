@@ -516,7 +516,7 @@ foreach ([
 foreach ([
     'king_server_http3_listen_once_lsquic',
     'king_server_http3_ensure_lsquic_ready()',
-    'king_server_http3_open_listener_socket(host, port, runtime, function_name)',
+    'king_server_http3_open_listener_socket(host, port, runtime, function_name, false)',
     'king_server_http3_lsquic_runtime_init(runtime, options, function_name)',
     'king_server_http3_lsquic_runtime_process_egress(runtime, function_name)',
     'king_server_http3_build_wire_request',

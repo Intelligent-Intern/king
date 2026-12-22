@@ -215,7 +215,7 @@ static zend_result king_server_websocket_reject_unsupported_on_wire_upgrade(
     return FAILURE;
 }
 
-static zend_string *king_server_websocket_compute_accept(
+zend_string *king_server_websocket_compute_accept(
     zend_string *client_key
 )
 {

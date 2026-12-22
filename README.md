@@ -34,6 +34,21 @@ If you do not have a Hetzner account yet, it is time to fix that. Use the
 [Hetzner Cloud referral link](https://hetzner.cloud/?ref=VYfKUSIni63u) and you
 help support the live infrastructure tests that keep King honest.
 
+## Serving HTTPS with King 1.3
+
+One King listener can serve several TLS hosts over HTTP/1.1 and HTTP/2.
+A SIGHUP reloads TCP certificates while existing connections stay open.
+Use `KING_SERVER_TCP_ONLY=1` when another service owns the UDP port.
+
+PHP workers can stream files and byte ranges, relay a socket response and
+accept an HTTP/1.1 WebSocket upgrade. For large uploads, set
+`KING_SERVER_TCP_BODY_DIR` to a private directory and handle `body_file`
+alongside in-memory request bodies. The TCP upload limit with this option
+is 128 MiB per request and 512 MiB across the listener.
+
+See the [server setup and PHP handler examples](docs/http3.md#running-the-server)
+for TLS settings, host selection, upload cleanup and the WebSocket relay contract.
+
 ## Chirper database workload
 
 On the Chirper database workload, King served **7,494 requests/s** over HTTP/3 when the server and PostgreSQL shared one logical CPU, and **18,470 requests/s** with one CPU for King and four for PostgreSQL. The benchmark-specific PostgreSQL extension encoded the response as IIBIN. Medians are from six runs on an i9-13900HX using the development build preceding v1.2.0. [Workload and reference measurements](docs/chirper-benchmark.md).
@@ -61,13 +76,13 @@ handled by the release scripts under [`infra/scripts/`](./infra/scripts/).
 
 ### Bundled PHP runtime images
 
-Docker Hub's `intelligentintern/king:v1.2.4` bundles the native HTTP/3 listener and hybrid TLS key-exchange policy with PHP for amd64 and arm64. See the
+Docker Hub's `intelligentintern/king:v1.3.0` bundles the native HTTP/3 listener and hybrid TLS key-exchange policy with PHP for amd64 and arm64. See the
 [Docker Hub usage and migration notes](docs/dockerhub.md). Pull the new image
 and recreate existing containers to load the updated extension.
 
 ```bash
-docker pull intelligentintern/king:v1.2.4
-docker run --rm intelligentintern/king:v1.2.4 php -r 'echo PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
+docker pull intelligentintern/king:v1.3.0
+docker run --rm intelligentintern/king:v1.3.0 php -r 'echo PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
 ```
 
 `ghcr.io/intelligent-intern/king:php8.4` bundles PHP and the King extension;

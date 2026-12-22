@@ -311,7 +311,8 @@ static zend_result king_server_http3_open_listener_socket(
     const char *host,
     zend_long port,
     king_server_http3_runtime_t *runtime,
-    const char *function_name
+    const char *function_name,
+    bool tcp_only
 )
 {
     struct addrinfo hints;
@@ -323,8 +324,8 @@ static zend_result king_server_http3_open_listener_socket(
 
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_DGRAM;
-    hints.ai_protocol = IPPROTO_UDP;
+    hints.ai_socktype = tcp_only ? SOCK_STREAM : SOCK_DGRAM;
+    hints.ai_protocol = tcp_only ? IPPROTO_TCP : IPPROTO_UDP;
     hints.ai_flags = AI_ADDRCONFIG;
 
     snprintf(service, sizeof(service), ZEND_LONG_FMT, port);
@@ -342,6 +343,15 @@ static zend_result king_server_http3_open_listener_socket(
     }
 
     for (cursor = result; cursor != NULL; cursor = cursor->ai_next) {
+        /* Leave the UDP descriptor at -1. poll() ignores it while the
+         * existing TCP listener binds this address and owns its socket. */
+        if (tcp_only) {
+            if (cursor->ai_addrlen > sizeof(runtime->local_addr)) continue;
+            memcpy(&runtime->local_addr, cursor->ai_addr, cursor->ai_addrlen);
+            runtime->local_addr_len = cursor->ai_addrlen;
+            freeaddrinfo(result);
+            return SUCCESS;
+        }
         int optval = 1;
 
         fd = socket(cursor->ai_family, cursor->ai_socktype, cursor->ai_protocol);

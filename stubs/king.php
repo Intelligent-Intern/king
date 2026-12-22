@@ -573,7 +573,8 @@ namespace {
     function king_http3_server_listen(string $host, int $port, mixed $config, callable $handler): bool {}
 
     /** Open an exclusive UDP listener. Returns a resource, or false on startup failure. */
-    function king_http3_server_open(string $host, int $port, mixed $config, ?string $serverName = null): mixed {}
+    function king_http3_server_reload_tcp_tls(mixed $listener, mixed $config, array $tcpHosts = []): bool {}
+    function king_http3_server_open(string $host, int $port, mixed $config, ?string $serverName = null, array $tcpHosts = [], ?string $tcpBodyDirectory = null, bool $tcpOnly = false): mixed {}
     function king_http3_server_start_workers(mixed $listener, string $bootstrap, ?int $count = null): bool {}
     function king_http3_server_worker(string $bootstrap): bool {}
     function king_http3_server_poll(mixed $listener, ?callable $handler = null, int $timeout_ms = 1000): bool {}

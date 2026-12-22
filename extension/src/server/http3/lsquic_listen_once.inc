@@ -28,7 +28,7 @@ static zend_result king_server_http3_listen_once_lsquic(
         return FAILURE;
     }
 
-    if (king_server_http3_open_listener_socket(host, port, runtime, function_name) != SUCCESS) {
+    if (king_server_http3_open_listener_socket(host, port, runtime, function_name, false) != SUCCESS) {
         return FAILURE;
     }
 

@@ -86,7 +86,21 @@ static bool king_tcp_h2_start(king_tcp_peer *p)
 static ssize_t king_tcp_h2_read(nghttp2_session *session, int32_t id, uint8_t *buf, size_t len,
                                 uint32_t *flags, nghttp2_data_source *source, void *arg)
 {
-    king_server_http3_response_state_t *r = source->ptr;
+    king_server_http3_lsquic_stream_state_t *s = source->ptr;
+    if (s->source) {
+        king_tcp_source *src = s->source;
+        if (!src->used && !src->eof) {
+            src->deferred = true;
+            return NGHTTP2_ERR_DEFERRED;
+        }
+        size_t n = MIN(len, src->used);
+        memcpy(buf, src->data + src->offset, n);
+        src->used -= n;
+        src->offset += n;
+        if (!src->used && src->eof) *flags |= NGHTTP2_DATA_FLAG_EOF;
+        return n;
+    }
+    king_server_http3_response_state_t *r = s->response;
     size_t left = ZSTR_LEN(r->body) - r->body_offset;
     size_t n = MIN(len, left);
     memcpy(buf, ZSTR_VAL(r->body) + r->body_offset, n);
@@ -104,12 +118,12 @@ static bool king_tcp_h2_reply(king_server_http3_lsquic_stream_state_t *s, int st
                               zval *headers, zval *body, size_t len, bool head, bool entity)
 {
     king_tcp_peer *p = s->tcp_peer;
-    nghttp2_nv *fields = safe_emalloc((headers ? zend_hash_num_elements(Z_ARRVAL_P(headers)) : 0) + 3,
+    nghttp2_nv *fields = safe_emalloc(king_response_field_count(headers) + 3,
                                      sizeof(*fields), 0);
     char code[12], size[32], alt[48];
     unsigned n = 0;
     fields[n++] = king_tcp_nv(":status", 7, code, snprintf(code, sizeof(code), "%d", status));
-    if (entity || status == 205)
+    if ((entity && (!s->source || s->source->bounded)) || status == 205)
         fields[n++] = king_tcp_nv("content-length", 14, size, snprintf(size, sizeof(size), "%zu", len));
     if (p->server->advertise)
         fields[n++] = king_tcp_nv("alt-svc", 7, alt, snprintf(alt, sizeof(alt), "h3=\":%d\"; ma=86400", p->server->port));
@@ -117,13 +131,16 @@ static bool king_tcp_h2_reply(king_server_http3_lsquic_stream_state_t *s, int st
         zend_string *key;
         zval *val;
         ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(headers), key, val) {
-            if (king_tcp_response_header_allowed(key))
-                fields[n++] = king_tcp_nv(ZSTR_VAL(key), ZSTR_LEN(key), Z_STRVAL_P(val), Z_STRLEN_P(val));
+            if (!king_tcp_response_header_allowed(key)) continue;
+            for (uint32_t i = 0; i < king_field_count(val); ++i) {
+                zval *field = king_field_at(val, i);
+                fields[n++] = king_tcp_nv(ZSTR_VAL(key), ZSTR_LEN(key), Z_STRVAL_P(field), Z_STRLEN_P(field));
+            }
         } ZEND_HASH_FOREACH_END();
     }
-    nghttp2_data_provider source = {.source.ptr = s->response, .read_callback = king_tcp_h2_read};
-    bool send_body = len && !head;
-    if (send_body) s->response->body = zend_string_copy(Z_STR_P(body));
+    nghttp2_data_provider source = {.source.ptr = s, .read_callback = king_tcp_h2_read};
+    bool send_body = !head && entity && (s->source ? !s->source->eof : len != 0);
+    if (send_body && !s->source) s->response->body = zend_string_copy(Z_STR_P(body));
     int rc = nghttp2_submit_response(p->session, (int32_t)s->request->stream_id, fields, n, send_body ? &source : NULL);
     efree(fields);
     return rc == 0;

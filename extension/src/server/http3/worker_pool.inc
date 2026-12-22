@@ -1,6 +1,6 @@
 /* Each private socket carries one request and one length-prefixed reply at a time.
  * The readiness byte also identifies this private protocol version. */
-#define KING_HTTP3_WORKER_READY '2'
+#define KING_HTTP3_WORKER_READY '3'
 #define KING_HTTP3_MAX_WORKERS 16
 #define KING_HTTP3_IPC_FD 3
 #define KING_HTTP3_FRAME_LIMIT (2U * 1024 * 1024)
@@ -23,7 +23,8 @@ typedef struct {
     zend_long attempts;
     pid_t pid;
     int fd;
-    bool busy;
+    bool busy, has_source;
+    int source_fd;
     king_server_http3_lsquic_stream_state_t *target;
     int64_t deadline;
     zend_string *out;
@@ -33,6 +34,8 @@ typedef struct {
     zend_string *in;
     size_t received;
 } king_http3_worker;
+
+#include "worker_descriptor.inc"
 
 typedef struct king_http3_worker_pool {
     unsigned count;
@@ -104,6 +107,8 @@ static void king_http3_status_response(king_server_http3_lsquic_stream_state_t *
 
 static void king_http3_clear_job(king_http3_worker *w)
 {
+    if (w->has_source) close(w->source_fd);
+    w->has_source = false;
     if (w->target) w->target->worker_target = NULL;
     w->target = NULL;
     if (w->out) zend_string_release(w->out);
@@ -180,14 +185,18 @@ static bool king_http3_read_u32(const char **cursor, const char *end, uint32_t *
     return true;
 }
 
-static bool king_http3_decode_reply(zend_string *frame, zval *reply)
+static bool king_http3_decode_reply(zend_string *frame, zval *reply, bool *upgrade, uint32_t *raw_length)
 {
     const char *cursor = ZSTR_VAL(frame), *end = cursor + ZSTR_LEN(frame);
     uint32_t status, count;
-    if (!king_http3_read_u32(&cursor, end, &status) || status < 200 || status > 599 ||
+    if (!king_http3_read_u32(&cursor, end, raw_length) ||
+        !king_http3_read_u32(&cursor, end, &status) || (status != 101 && status < 200) || status > 599 ||
         !king_http3_read_u32(&cursor, end, &count) ||
         count > KING_SERVER_HTTP3_MAX_HEADER_BYTES / KING_HTTP3_HEADER_FIELD_OVERHEAD) return false;
 
+    *upgrade = status == 101;
+    if (*upgrade && (count || cursor != end)) return false;
+    if (*upgrade) status = 200;
     array_init(reply);
     add_assoc_long(reply, "status", status);
     size_t budget = 0;
@@ -203,8 +212,18 @@ static bool king_http3_decode_reply(zend_string *frame, zval *reply)
             zval field;
             ZVAL_STRINGL(&field, cursor + name, value);
             if (!zend_hash_str_add(Z_ARRVAL(headers), cursor, name, &field)) {
-                zval_ptr_dtor(&field);
-                return false;
+                zval *existing = zend_hash_str_find(Z_ARRVAL(headers), cursor, name);
+                if (name != sizeof("set-cookie") - 1 || strncasecmp(cursor, "set-cookie", name) || !existing) {
+                    zval_ptr_dtor(&field);
+                    return false;
+                }
+                if (Z_TYPE_P(existing) == IS_STRING) {
+                    zval first;
+                    ZVAL_COPY_VALUE(&first, existing);
+                    array_init(existing);
+                    add_next_index_zval(existing, &first);
+                }
+                add_next_index_zval(existing, &field);
             }
             cursor += name + value;
         }
@@ -218,8 +237,7 @@ static bool king_http3_worker_read(king_http3_worker *w)
 {
     if (!w->busy || w->out) return false;
     if (!w->in) {
-        ssize_t n = recv(w->fd, (char *)&w->length_be + w->prefix_read,
-            sizeof(w->length_be) - w->prefix_read, 0);
+        ssize_t n = king_worker_receive_prefix(w);
         if (n <= 0) return n < 0 && king_http3_io_retry();
         w->prefix_read += n;
         if (w->prefix_read < sizeof(w->length_be)) return true;
@@ -235,7 +253,9 @@ static bool king_http3_worker_read(king_http3_worker *w)
     if (w->received == ZSTR_LEN(w->in)) {
         zval reply;
         ZVAL_UNDEF(&reply);
-        bool valid = king_http3_decode_reply(w->in, &reply);
+        bool upgrade = false;
+        uint32_t raw_length;
+        bool valid = king_http3_decode_reply(w->in, &reply, &upgrade, &raw_length);
         if (valid && w->target) {
             king_server_http3_lsquic_stream_state_t *s = w->target;
             size_t charge = ZSTR_LEN(w->in);
@@ -244,7 +264,21 @@ static bool king_http3_worker_read(king_http3_worker *w)
             } else {
                 s->runtime->worker_response_bytes += charge;
                 s->worker_response_charge = charge;
-                king_http3_deliver(s, &reply);
+                if (upgrade) {
+#ifdef KING_SERVER_HTTP_PARSER
+                    if (s->tcp_peer && s->tcp_peer->ws_requested && w->has_source &&
+                            king_tcp_attach_source(s, w->source_fd, raw_length)) {
+                        w->has_source = false;
+                        king_tcp_ws_switch(s);
+                    } else
+#endif
+                    king_http3_status_response(s, 500);
+                } else if (w->has_source && (!s->tcp_peer || !king_tcp_attach_source(s, w->source_fd, raw_length))) {
+                    king_http3_status_response(s, 500);
+                } else {
+                    w->has_source = false;
+                    king_http3_deliver(s, &reply);
+                }
             }
         }
         zval_ptr_dtor(&reply);
@@ -471,6 +505,30 @@ static bool king_http3_worker_send_reply(zval *result)
 {
     bool valid = king_http3_listener_response_valid(result);
     zval *body = valid ? zend_hash_str_find(Z_ARRVAL_P(result), ZEND_STRL("body")) : NULL;
+    zval *file = valid ? zend_hash_str_find(Z_ARRVAL_P(result), ZEND_STRL("body_stream")) : NULL;
+    zval *raw = valid ? zend_hash_str_find(Z_ARRVAL_P(result), ZEND_STRL("raw_socket")) : NULL;
+    zval *upgrade = valid ? zend_hash_str_find(Z_ARRVAL_P(result), ZEND_STRL("websocket_socket")) : NULL;
+    if (upgrade && (raw || file || body || zend_hash_num_elements(Z_ARRVAL_P(result)) != 1)) {
+        valid = false;
+        body = file = raw = upgrade = NULL;
+    }
+    zval *length_hint = valid ? zend_hash_str_find(Z_ARRVAL_P(result), ZEND_STRL("raw_length")) : NULL;
+    uint32_t raw_length = UINT32_MAX;
+    if (length_hint) {
+        if ((!raw && !file) || Z_TYPE_P(length_hint) != IS_LONG || Z_LVAL_P(length_hint) < 0 ||
+                (uint64_t)Z_LVAL_P(length_hint) >= UINT32_MAX) {
+            valid = false;
+            body = file = raw = upgrade = NULL;
+        } else raw_length = (uint32_t)Z_LVAL_P(length_hint);
+    }
+    if (upgrade) raw = upgrade;
+    int source = -1;
+    if (file || raw) {
+        if (body || (file && raw) || (source = king_worker_source_fd(file ? file : raw, raw != NULL)) < 0) {
+            body = NULL;
+            valid = false;
+        }
+    }
     if (body && Z_STRLEN_P(body) > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES) {
         valid = false;
         body = NULL;
@@ -479,16 +537,20 @@ static bool king_http3_worker_send_reply(zval *result)
     zval *headers = valid ? zend_hash_str_find(Z_ARRVAL_P(result), ZEND_STRL("headers")) : NULL;
     smart_str head = {0};
     king_http3_append_u32(&head, 0);
-    king_http3_append_u32(&head, valid ? (status ? (uint32_t)Z_LVAL_P(status) : 200) : 500);
-    king_http3_append_u32(&head, headers ? zend_hash_num_elements(Z_ARRVAL_P(headers)) : 0);
+    king_http3_append_u32(&head, raw_length);
+    king_http3_append_u32(&head, valid ? (upgrade ? 101 : (status ? (uint32_t)Z_LVAL_P(status) : 200)) : 500);
+    king_http3_append_u32(&head, king_response_field_count(headers));
     if (headers) {
         zend_string *name;
         zval *value;
         ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(headers), name, value) {
-            king_http3_append_u32(&head, (uint32_t)ZSTR_LEN(name));
-            king_http3_append_u32(&head, (uint32_t)Z_STRLEN_P(value));
-            smart_str_append(&head, name);
-            smart_str_append(&head, Z_STR_P(value));
+            for (uint32_t i = 0; i < king_field_count(value); ++i) {
+                zval *field = king_field_at(value, i);
+                king_http3_append_u32(&head, (uint32_t)ZSTR_LEN(name));
+                king_http3_append_u32(&head, (uint32_t)Z_STRLEN_P(field));
+                smart_str_append(&head, name);
+                smart_str_append(&head, Z_STR_P(field));
+            }
         } ZEND_HASH_FOREACH_END();
     }
     size_t body_len = body ? Z_STRLEN_P(body) : 0;
@@ -503,10 +565,22 @@ static bool king_http3_worker_send_reply(zval *result)
     struct msghdr msg = {0};
     msg.msg_iov = vec;
     msg.msg_iovlen = body_len ? 2 : 1;
+    king_descriptor_control control = {0};
+    if (source >= 0) {
+        msg.msg_control = control.data;
+        msg.msg_controllen = sizeof(control.data);
+        struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(source));
+        memcpy(CMSG_DATA(c), &source, sizeof(source));
+    }
     while (msg.msg_iovlen) {
         ssize_t sent = sendmsg(KING_HTTP3_IPC_FD, &msg, KING_HTTP3_SEND_FLAGS);
         if (sent < 0 && errno == EINTR) continue;
         if (sent <= 0) break;
+        msg.msg_control = NULL;
+        msg.msg_controllen = 0;
         size_t used = (size_t)sent;
         while (msg.msg_iovlen && used >= msg.msg_iov->iov_len) {
             used -= msg.msg_iov->iov_len;
