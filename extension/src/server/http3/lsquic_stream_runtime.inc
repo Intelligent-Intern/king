@@ -12,9 +12,20 @@ struct king_http3_connection {
     unsigned active_streams;
 };
 
+typedef struct {
+    int fd;
+    bool bounded, eof, deferred, websocket;
+    size_t remaining, offset, used;
+    unsigned char data[16384];
+} king_tcp_source;
+
 struct _king_server_http3_lsquic_stream_state {
+    king_tcp_source *source;
     struct king_tcp_peer *tcp_peer;
     int64_t tcp_deadline;
+    zend_string *body_file;
+    int body_fd;
+    size_t spooled_bytes;
     int64_t read_deadline;
     TAILQ_ENTRY(_king_server_http3_lsquic_stream_state) read_link;
     struct king_http3_connection *connection;
@@ -100,6 +111,16 @@ static void king_http3_end_read(king_server_http3_lsquic_stream_state_t *state)
 static void king_server_http3_free_stream_state(king_server_http3_lsquic_stream_state_t *state)
 {
     king_http3_end_read(state);
+    if (state->source) {
+        close(state->source->fd);
+        efree(state->source);
+    }
+    if (state->body_file) {
+        if (state->body_fd >= 0) close(state->body_fd);
+        unlink(ZSTR_VAL(state->body_file));
+        zend_string_release(state->body_file);
+        state->runtime->spooled_request_bytes -= state->spooled_bytes;
+    }
     if (state->connection != NULL) {
         if (state->worker_target) *state->worker_target = NULL;
         king_http3_unqueue_stream(state);

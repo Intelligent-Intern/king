@@ -26,6 +26,7 @@ PHP_FUNCTION(king_http3_server_listen_once);
 
 int king_http3_listener_register(int module_number);
 PHP_FUNCTION(king_http3_server_open);
+PHP_FUNCTION(king_http3_server_reload_tcp_tls);
 PHP_FUNCTION(king_http3_server_start_workers);
 PHP_FUNCTION(king_http3_server_worker);
 PHP_FUNCTION(king_http3_server_poll);

@@ -4,6 +4,7 @@
     PHP_FE(king_http2_server_listen_once, arginfo_king_server_listen)
     PHP_FE(king_http3_server_listen, arginfo_king_server_listen)
     PHP_FE(king_http3_server_listen_once, arginfo_king_server_listen)
+    PHP_FE(king_http3_server_reload_tcp_tls, arginfo_king_http3_server_reload_tcp_tls)
     PHP_FE(king_http3_server_open, arginfo_king_http3_server_open)
     PHP_FE(king_http3_server_start_workers, arginfo_king_http3_server_start_workers)
     PHP_FE(king_http3_server_worker, arginfo_king_http3_server_worker)

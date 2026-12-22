@@ -51,20 +51,29 @@ static int king_tcp_h1_headers(http_parser *parser)
 {
     king_tcp_peer *p = parser->data;
     if (parser->http_major != 1 || parser->http_minor != 1 || !king_tcp_h1_store(p) ||
-        parser->upgrade || !p->url.s) return -1;
+        !p->url.s) return -1;
     king_server_http3_request_state_t *r = p->streams[0]->request;
-    if (!r->authority || (parser->content_length != UINT64_MAX &&
-        parser->content_length > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES)) return -1;
+    if (!r->authority) return -1;
+    if (parser->upgrade) {
+        if (!king_tcp_ws_request(parser, r)) return -1;
+        p->ws_requested = true;
+    }
     smart_str_0(&p->url);
     r->path = smart_str_extract(&p->url);
     const char *method = http_method_str(parser->method);
     r->method = zend_string_init(method, strlen(method), 0);
     p->headers_done = true;
-    p->keepalive = http_should_keep_alive(parser);
-    if (zend_hash_str_exists(Z_ARRVAL(r->headers), ZEND_STRL("expect"))) {
+    p->keepalive = !p->ws_requested && http_should_keep_alive(parser);
+    zval *expect = zend_hash_str_find(Z_ARRVAL(r->headers), ZEND_STRL("expect"));
+    bool oversized = parser->content_length != UINT64_MAX &&
+        parser->content_length > king_tcp_body_limit(p->server);
+    if (!oversized && expect && Z_TYPE_P(expect) == IS_STRING &&
+            zend_string_equals_literal_ci(Z_STR_P(expect), "100-continue")) {
+        p->send_continue = true;
+    } else if (oversized || expect) {
         p->keepalive = false;
         p->streams[0]->complete = true;
-        king_http3_status_response(p->streams[0], 417);
+        king_http3_status_response(p->streams[0], oversized ? 413 : 417);
         http_parser_pause(parser, 1);
     }
     return 0;
@@ -94,7 +103,7 @@ static bool king_tcp_h1_input(king_tcp_peer *p, const unsigned char *buf, size_t
     if (p->streams[0]->complete) return true;
     size_t used = http_parser_execute(&p->parser, &settings, (const char *)buf, n);
     if (p->streams[0]->complete && HTTP_PARSER_ERRNO(&p->parser) == HPE_PAUSED) {
-        if (p->keepalive && used < n) p->next_request = zend_string_init((const char *)buf + used, n - used, 0);
+        if ((p->keepalive || p->ws_requested) && used < n) p->next_request = zend_string_init((const char *)buf + used, n - used, 0);
         return true;
     }
     return used == n && HTTP_PARSER_ERRNO(&p->parser) == HPE_OK;
@@ -123,7 +132,9 @@ static void king_tcp_h1_reply(king_server_http3_lsquic_stream_state_t *s, int st
     smart_str out = {0};
     smart_str_append_printf(&out, "HTTP/1.1 %d \r\n", status);
     if (!p->keepalive) smart_str_appends(&out, "Connection: close\r\n");
-    if (entity || status == 205) smart_str_append_printf(&out, "Content-Length: %zu\r\n", len);
+    if (entity && s->source && !s->source->bounded)
+        smart_str_appends(&out, "Transfer-Encoding: chunked\r\n");
+    else if (entity || status == 205) smart_str_append_printf(&out, "Content-Length: %zu\r\n", len);
     if (p->server->advertise)
         smart_str_append_printf(&out, "Alt-Svc: h3=\":%d\"; ma=86400\r\n", p->server->port);
     if (headers) {
@@ -131,13 +142,15 @@ static void king_tcp_h1_reply(king_server_http3_lsquic_stream_state_t *s, int st
         zval *val;
         ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(headers), key, val) {
             if (!king_tcp_response_header_allowed(key)) continue;
-            smart_str_append(&out, key);
-            smart_str_appends(&out, ": ");
-            smart_str_append(&out, Z_STR_P(val));
-            smart_str_appends(&out, "\r\n");
+            for (uint32_t i = 0; i < king_field_count(val); ++i) {
+                smart_str_append(&out, key);
+                smart_str_appends(&out, ": ");
+                smart_str_append(&out, Z_STR_P(king_field_at(val, i)));
+                smart_str_appends(&out, "\r\n");
+            }
         } ZEND_HASH_FOREACH_END();
     }
     smart_str_appends(&out, "\r\n");
-    if (len && !head) smart_str_append(&out, Z_STR_P(body));
+    if (len && !head && !s->source) smart_str_append(&out, Z_STR_P(body));
     p->out = smart_str_extract(&out);
 }

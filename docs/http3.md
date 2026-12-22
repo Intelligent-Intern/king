@@ -32,7 +32,7 @@ The TLS 1.3 group policy defaults to `preferred`. Set `king.tls_server_pqc_polic
 
 ### Native TLS over TCP
 
-King owns both sockets in the same network process and terminates TLS 1.3 with the configured server certificate. ALPN selects an enabled protocol. A client without ALPN can use HTTP/1.1 only when it is enabled. Both TCP protocols feed the same bounded request queues and PHP workers as QUIC. The handler receives `http/1.1`, `http/2` or `http/3` in the `protocol` field. The TCP service checks the request authority against the configured server name with an optional listener port. Direct HTTP/3 retains its existing authority handling.
+In mixed mode, King owns both sockets in the same network process. It terminates TLS 1.3 with the configured server certificate. ALPN selects an enabled protocol. A client without ALPN can use HTTP/1.1 only when it is enabled. Both TCP protocols feed the same bounded request queues and PHP workers as QUIC. The handler receives `http/1.1`, `http/2` or `http/3` in the `protocol` field. The TCP service checks the request authority against the selected TLS host and accepts the optional listener port. Direct HTTP/3 retains its existing authority handling.
 
 The LSQUIC build detects two optional C libraries at configure time. Install the system development package for the desired protocol before building King: `libnghttp2-dev` for HTTP/2 and `libhttp-parser-dev` for HTTP/1.1 on Ubuntu. Dynamically linked builds also need the corresponding runtime libraries. A requested protocol whose parser was absent at build time causes an explicit startup error. The native three-argument HTTP/3 listener API stays UDP-only. Passing the server name as the fourth argument opts the listener into the configured server fallbacks.
 
@@ -43,7 +43,74 @@ application buffers and admission slot, and increments
 `king.server.request_read_timeout` when metrics are enabled. Completed uploads
 leave the read timer before entering the worker queue.
 
-`READY` means the requested sockets are bound and the PHP workers have loaded their bootstrap. A port conflict fails startup and releases the other socket. The TCP network loop currently admits up to 64 connections, with a ten-second handshake deadline and a sixty-second idle timeout. A stream unfinished after sixty seconds expires its connection. Active connections serving successive requests can stay open. HTTP/1.1 supports sequential keep-alive and pipelined requests in order. HTTP/2 supports multiplexed streams and cancellation. The TCP fallback serves HTTP requests with origin-form targets. This implementation does not implement CONNECT tunnels or WebSocket upgrades on the fallback listener.
+`READY` means the requested sockets are bound and the PHP workers have loaded their bootstrap. A port conflict fails startup and releases the other socket. The TCP network loop currently admits up to 64 connections, with a ten-second handshake deadline and a sixty-second idle timeout. A stream unfinished after sixty seconds expires its connection. Active connections serving successive requests can stay open. HTTP/1.1 supports sequential keep-alive and pipelined requests in order. HTTP/2 supports multiplexed streams and cancellation. The TCP fallback serves HTTP requests with origin-form targets. An HTTP/1.1 handler can accept a WebSocket upgrade as described below. CONNECT and HTTP/2 Extended CONNECT remain unsupported.
+
+#### TCP virtual hosts and certificate rotation
+
+Set `KING_SERVER_TCP_HOSTS` to a private JSON file. The primary server name still comes from the command line. Each additional DNS name uses the primary certificate when its value is null, or its own PEM pair.
+
+```json
+{
+  "www.example.org": null,
+  "api.example.org": {"cert": "/run/tls/api.pem", "key": "/run/tls/api.key"}
+}
+```
+
+With a map configured, TCP clients must supply a recognized SNI name. A different HTTP authority receives 421. The map accepts up to 128 additional names. Each certificate must cover the corresponding host. After installing renewed files, send SIGHUP to the network process. It validates a complete replacement table before publishing it. Failed reloads retain the previous table. Existing connections stay open. This signal only reloads TCP certificates. A deployment exposing QUIC must handle its separate certificate lifecycle.
+
+#### TCP workers
+
+Set `KING_SERVER_TCP_ONLY=1` (or pass `tcpOnly: true` to `king_http3_server_open`) when a separate service owns the UDP port. The listener then binds only TCP, omits HTTP/3 advertisements and requires a server name and at least one TCP protocol. The default continues to bind UDP.
+
+The request field `remote_addr` is the TCP peer address. Apply trusted proxy rules separately. To send several cookies, return an ordered list under one `Set-Cookie` key in the response headers.
+
+Set `KING_SERVER_TCP_BODY_DIR` to a private directory owned by the listener with mode 0700 and accessible to the workers. Large request bodies spill into mode-0600 files when the memory budget is exceeded. The handler receives an empty `body`, a `body_file` path and a byte count in `body_length`. Consume the file during the request. The listener unlinks it at stream teardown, including on cancellation. Limit uploads at the application boundary as well. The listener caps each upload at 128 MiB and total spooled data at 512 MiB. Use a dedicated, size-limited filesystem. Without this option the in-memory limit still applies.
+
+A worker can transfer one open descriptor to the listener using the Unix worker socket. Choose exactly one response body type.
+
+- `body` carries a string.
+- `body_stream` carries a readable regular file from its current offset to EOF. Open it in binary mode without filters or buffered reads. The listener determines the remaining length and sends bounded chunks. For a byte range, seek to the start, then pass the number of bytes as `raw_length` (0 through 4294967294). Lengths beyond EOF are rejected.
+- `raw_socket` carries an unbuffered plaintext stream socket delivering only entity bytes until EOF. Strip upstream HTTP framing first. Avoid TLS wrappers and unread buffered bytes. Pass `raw_length` (0 to 4294967294 bytes) when the entity length is known. A short read ending in EOF aborts the transfer.
+- For a validated HTTP/1.1 request with `websocket` set, the handler may return only `websocket_socket` with a connected plaintext upstream after validating authorization, origin and the upstream upgrade. Do not negotiate extensions or subprotocols. The listener generates the client handshake and relays frames in both directions. The endpoint remains responsible for frame validation and keepalives.
+
+Descriptor handoff requires worker mode. The listener applies backpressure to the upstream while a client is slow. The upload directory, host map and descriptor responses apply to the TCP listeners only.
+
+### Example with HTTP/1.1 and HTTP/2 only
+
+Enable both TCP protocols in the PHP CLI configuration together with the certificate settings above.
+
+```ini
+king.tcp_enable=1
+king.http2_enable=1
+king.tcp_server_http1_fallback=1
+king.tcp_server_http2_fallback=1
+```
+
+Save this handler as `/srv/king/handler.php`. It reports the received size without returning the temporary path to the client.
+
+```php
+<?php
+return static function (array $request): array {
+    $bytes = isset($request['body_file'])
+        ? $request['body_length']
+        : strlen($request['body'] ?? '');
+    return [
+        'status' => 200,
+        'headers' => ['Content-Type' => 'text/plain'],
+        'body' => "Received $bytes bytes\n",
+    ];
+};
+```
+
+Run the following commands as the listener user. Choose a directory on a filesystem with an upload quota.
+
+```sh
+install -d -m 0700 /srv/king/uploads
+KING_SERVER_TCP_ONLY=1 KING_SERVER_TCP_BODY_DIR=/srv/king/uploads \
+  bin/king-webserver 0.0.0.0 8443 www.example.com /srv/king/handler.php
+```
+
+The embedded API accepts the same settings through the optional `tcpHosts`, `tcpBodyDirectory` and `tcpOnly` arguments of `king_http3_server_open()`. Call `king_http3_server_reload_tcp_tls($listener, $config, $tcpHosts)` in the network process to apply a complete host map. Check the return value before reporting success. On failure, read `king_get_last_error()`. Existing three- and four-argument calls keep their original defaults.
 
 ## Persistent HTTP/3 listener
 

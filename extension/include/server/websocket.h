@@ -47,6 +47,7 @@ php_king_ws_server_obj_from_zend(zend_object *obj)
  * requests and attaches socket-backed frame I/O for the callback lifetime.
  */
 PHP_FUNCTION(king_server_upgrade_to_websocket);
+zend_string *king_server_websocket_compute_accept(zend_string *client_key);
 
 /**
  * @brief Core server-side upgrade helper shared by procedural and OO APIs.

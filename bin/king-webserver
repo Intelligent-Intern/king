@@ -29,7 +29,19 @@ try {
         pcntl_signal(SIGUSR1, static function () use (&$snapshotRequested) { $snapshotRequested = true; });
     }
 
-    $listener = king_http3_server_open($ip, $port, $config, $name);
+    $reload = false;
+    pcntl_signal(SIGHUP, static function () use (&$reload) { $reload = true; });
+    $hostFile = getenv('KING_SERVER_TCP_HOSTS');
+    $loadHosts = static function () use ($hostFile): array {
+        if ($hostFile === false || $hostFile === '') return [];
+        $hosts = json_decode(file_get_contents($hostFile), true, 8, JSON_THROW_ON_ERROR);
+        if (!is_array($hosts) || array_is_list($hosts)) {
+            throw new InvalidArgumentException('KING_SERVER_TCP_HOSTS must name a non-empty JSON object of TLS hosts.');
+        }
+        return $hosts;
+    };
+    $listener = king_http3_server_open($ip, $port, $config, $name, $loadHosts(), getenv('KING_SERVER_TCP_BODY_DIR') ?: null,
+        getenv('KING_SERVER_TCP_ONLY') === '1');
     if (!$listener || !king_http3_server_start_workers($listener, $handler)) {
         throw new RuntimeException(king_get_last_error());
     }
@@ -38,6 +50,17 @@ try {
         fflush(STDOUT);
     }
     while ($running) {
+        if ($reload) {
+            $reload = false;
+            try {
+                if (!king_http3_server_reload_tcp_tls($listener, $config, $loadHosts())) {
+                    throw new RuntimeException(king_get_last_error());
+                }
+                fwrite(STDERR, "TCP certificates reloaded.\n");
+            } catch (Throwable $e) {
+                fwrite(STDERR, "TCP reload rejected. " . $e->getMessage() . "\n");
+            }
+        }
         if ($snapshotRequested) {
             $snapshotRequested = false;
             // An operator-owned local datagram receiver. A missing or full

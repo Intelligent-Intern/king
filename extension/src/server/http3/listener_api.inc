@@ -1,6 +1,30 @@
 /* A resource owns one bound socket, TLS context and LSQUIC engine. */
 static int king_http3_listener_type;
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
+/* A repeated Set-Cookie is a list of independent fields. Never coalesce
+ * cookies with commas, including in the worker protocol. */
+static uint32_t king_field_count(zval *value)
+{
+    return Z_TYPE_P(value) == IS_ARRAY ? zend_hash_num_elements(Z_ARRVAL_P(value)) : 1;
+}
+
+static zval *king_field_at(zval *value, uint32_t i)
+{
+    return Z_TYPE_P(value) == IS_ARRAY ? zend_hash_index_find(Z_ARRVAL_P(value), i) : value;
+}
+
+static uint32_t king_response_field_count(zval *headers)
+{
+    uint32_t count = 0;
+    zval *value;
+    if (headers) {
+        ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(headers), value) {
+            count += king_field_count(value);
+        } ZEND_HASH_FOREACH_END();
+    }
+    return count;
+}
+
 #include "tcp_listener.inc"
 static void king_http3_pool_destroy(struct king_http3_worker_pool *pool);
 #endif
@@ -31,12 +55,18 @@ PHP_FUNCTION(king_http3_server_open)
     zend_long port;
     zval *config;
     zend_string *server_name = NULL;
-    ZEND_PARSE_PARAMETERS_START(3, 4)
+    HashTable *tcp_hosts = NULL;
+    zend_string *body_dir = NULL;
+    bool tcp_only = false;
+    ZEND_PARSE_PARAMETERS_START(3, 7)
         Z_PARAM_PATH_STR(host)
         Z_PARAM_LONG(port)
         Z_PARAM_ZVAL(config)
         Z_PARAM_OPTIONAL
         Z_PARAM_PATH_STR_OR_NULL(server_name)
+        Z_PARAM_ARRAY_HT(tcp_hosts)
+        Z_PARAM_PATH_STR_OR_NULL(body_dir)
+        Z_PARAM_BOOL(tcp_only)
     ZEND_PARSE_PARAMETERS_END();
     if (!ZSTR_LEN(host) || port < 1 || port > 65535) {
         zend_value_error("A bind host and port between 1 and 65535 are required");
@@ -55,10 +85,16 @@ PHP_FUNCTION(king_http3_server_open)
     runtime->persistent = true;
     runtime->lsquic_function_name = "king_http3_server_poll";
     bool ready = king_server_http3_parse_options(config, &options, name) == SUCCESS
-        && king_server_http3_open_listener_socket(ZSTR_VAL(host), port, runtime, name) == SUCCESS
+        && king_server_http3_open_listener_socket(ZSTR_VAL(host), port, runtime, name, tcp_only) == SUCCESS
         && king_server_http3_lsquic_runtime_init(runtime, &options, name) == SUCCESS;
+    if (tcp_only) options.advertise_h3 = false;
+    if (ready && (tcp_only || body_dir || (tcp_hosts && zend_hash_num_elements(tcp_hosts))) &&
+        (!server_name || !(options.enable_h1 || options.enable_h2))) {
+        king_set_error("TCP options require a server name and at least one TCP protocol.");
+        ready = false;
+    }
     if (ready && server_name && (options.enable_h1 || options.enable_h2)) {
-        ready = king_tcp_open(runtime, &options, server_name, port);
+        ready = king_tcp_open(runtime, &options, server_name, port, tcp_hosts, body_dir);
     }
     king_server_http3_options_destroy(&options);
     if (!ready) {
@@ -90,12 +126,19 @@ static bool king_http3_listener_response_valid(zval *result)
     zval *value;
     size_t bytes = 0;
     ZEND_HASH_FOREACH_STR_KEY_VAL(Z_ARRVAL_P(headers), key, value) {
-        if (!key || !ZSTR_LEN(key) || Z_TYPE_P(value) != IS_STRING
-            || strspn(ZSTR_VAL(key), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~") != ZSTR_LEN(key)
-            || memchr(Z_STRVAL_P(value), 0, Z_STRLEN_P(value))
-            || strpbrk(Z_STRVAL_P(value), "\r\n")
-            || !king_http3_header_budget_consume(&bytes, KING_SERVER_HTTP3_MAX_HEADER_BYTES,
-                ZSTR_LEN(key), Z_STRLEN_P(value))) return false;
+        if (!key || !ZSTR_LEN(key) ||
+            strspn(ZSTR_VAL(key), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~") != ZSTR_LEN(key))
+            return false;
+        if (Z_TYPE_P(value) == IS_ARRAY &&
+            (!zend_string_equals_literal_ci(key, "set-cookie") || !zend_array_is_list(Z_ARRVAL_P(value)) ||
+             !zend_hash_num_elements(Z_ARRVAL_P(value)))) return false;
+        for (uint32_t i = 0; i < king_field_count(value); ++i) {
+            zval *field = king_field_at(value, i);
+            if (!field || Z_TYPE_P(field) != IS_STRING ||
+                memchr(Z_STRVAL_P(field), 0, Z_STRLEN_P(field)) || strpbrk(Z_STRVAL_P(field), "\r\n") ||
+                !king_http3_header_budget_consume(&bytes, KING_SERVER_HTTP3_MAX_HEADER_BYTES,
+                    ZSTR_LEN(key), Z_STRLEN_P(field))) return false;
+        }
     } ZEND_HASH_FOREACH_END();
     return true;
 }
@@ -108,10 +151,18 @@ static void king_http3_build_handler_request(king_server_http3_lsquic_stream_sta
     add_assoc_str(request, "uri", zend_string_copy(req->path));
     add_assoc_string(request, "protocol", s->tcp_peer ? king_tcp_protocol(s->tcp_peer) : "http/3");
     add_assoc_string(request, "scheme", "https");
+    if (s->tcp_peer) add_assoc_string(request, "remote_addr", s->tcp_peer->address);
+#ifdef KING_SERVER_HTTP_PARSER
+    if (s->tcp_peer && s->tcp_peer->ws_requested) add_assoc_bool(request, "websocket", true);
+#endif
     if (req->authority) add_assoc_str(request, "authority", zend_string_copy(req->authority));
     king_server_local_add_normalized_target_fields(request);
     Z_TRY_ADDREF(req->headers);
     add_assoc_zval(request, "headers", &req->headers);
+    if (s->body_file) {
+        add_assoc_str(request, "body_file", zend_string_copy(s->body_file));
+        add_assoc_long(request, "body_length", (zend_long)s->spooled_bytes);
+    }
     if (req->body.s) {
         smart_str_0(&req->body);
         add_assoc_str(request, "body", zend_string_copy(req->body.s));
@@ -171,7 +222,7 @@ static zend_result king_http3_listener_tick(king_server_http3_runtime_t *runtime
         if (pool && oldest) tick = MIN(tick, MAX(0, oldest->queue_deadline - now));
         if (reading) tick = MIN(tick, MAX(0, reading->read_deadline - now));
     }
-    struct pollfd fds[1 + KING_HTTP3_MAX_WORKERS + 1 + KING_TCP_PEERS];
+    struct pollfd fds[1 + KING_HTTP3_MAX_WORKERS + 1 + KING_TCP_PEERS + KING_HTTP3_MAX_ACTIVE_STREAMS];
     fds[0] = (struct pollfd){ .fd = runtime->socket_fd,
         .events = POLLIN | (runtime->lsquic_write_blocked ? POLLOUT : 0) };
     if (pool) king_http3_worker_pollfds(pool, fds + 1, &tick);
@@ -247,6 +298,57 @@ static zend_result king_http3_listener_tick(king_server_http3_runtime_t *runtime
     return king_server_http3_lsquic_runtime_process_egress(runtime, name);
 }
 #endif
+
+PHP_FUNCTION(king_http3_server_reload_tcp_tls)
+{
+    zval *handle, *config;
+    HashTable *hosts = NULL;
+    ZEND_PARSE_PARAMETERS_START(2, 3)
+        Z_PARAM_RESOURCE(handle)
+        Z_PARAM_ZVAL(config)
+        Z_PARAM_OPTIONAL
+        Z_PARAM_ARRAY_HT(hosts)
+    ZEND_PARSE_PARAMETERS_END();
+#if defined(KING_HTTP3_BACKEND_LSQUIC)
+    king_server_http3_runtime_t *runtime = zend_fetch_resource(Z_RES_P(handle),
+        "King HTTP/3 listener", king_http3_listener_type);
+    if (!runtime || runtime->polling || !runtime->tcp) {
+        king_set_error("TCP certificate reload requires an idle TCP listener.");
+        RETURN_FALSE;
+    }
+    king_tcp_server *server = runtime->tcp;
+    king_tcp_server next = {.name = server->name};
+    king_server_http3_options_t options = {0};
+    const char *name = "king_http3_server_reload_tcp_tls";
+    if (king_server_http3_parse_options(config, &options, name) == SUCCESS)
+        next.ctx = king_server_http3_lsquic_create_ssl_ctx(&options, name);
+    bool ok = next.ctx && king_tcp_configure_hosts(&next, &options, hosts);
+    king_server_http3_options_destroy(&options);
+    if (ok && !king_tcp_cert_matches(next.ctx, server->name)) {
+        king_set_error("Primary TCP certificate does not match the listener.");
+        ok = false;
+    }
+    if (!ok) {
+        king_tcp_release_hosts(&next);
+        if (EG(exception)) RETURN_THROWS();
+        RETURN_FALSE;
+    }
+    /* SSL instances hold their own context references. Callbacks always
+     * point to the long-lived listener, never to the temporary table. */
+    SSL_CTX_set_alpn_select_cb(next.ctx, king_tcp_alpn, server);
+    if (next.host_count) SSL_CTX_set_tlsext_servername_arg(next.ctx, server);
+    for (unsigned i = 0; i < next.host_count; ++i)
+        SSL_CTX_set_alpn_select_cb(next.hosts[i].ctx, king_tcp_alpn, server);
+    king_tcp_release_hosts(server);
+    server->ctx = next.ctx;
+    server->hosts = next.hosts;
+    server->host_count = next.host_count;
+    RETURN_TRUE;
+#else
+    king_set_error("TCP certificate reload requires the LSQUIC backend.");
+    RETURN_FALSE;
+#endif
+}
 
 PHP_FUNCTION(king_http3_server_poll)
 {

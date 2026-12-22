@@ -9,13 +9,17 @@
 #define KING_TCP_PEERS 64
 #define KING_TCP_RECORD 16384
 
+#include <arpa/inet.h>
+#include <openssl/x509v3.h>
 typedef struct king_tcp_server king_tcp_server;
+typedef struct { zend_string *name; SSL_CTX *ctx; } king_tcp_host;
 typedef struct king_tcp_peer {
     king_tcp_server *server;
     struct king_http3_connection queue;
     king_server_http3_lsquic_stream_state_t *streams[KING_HTTP3_MAX_STREAMS_PER_CONNECTION];
     SSL *ssl;
     BIO *net;
+    char address[INET6_ADDRSTRLEN];
     int fd;
     bool handshake, h2, dirty, failed, closing;
     int64_t deadline, next_stream_deadline;
@@ -29,7 +33,9 @@ typedef struct king_tcp_peer {
 #ifdef KING_SERVER_HTTP_PARSER
     http_parser parser;
     smart_str field, value, url;
-    bool in_value, headers_done, keepalive;
+    bool in_value, headers_done, keepalive, send_continue;
+    bool ws_requested;
+    size_t ws_sent;
     zend_string *next_request;
 #endif
 } king_tcp_peer;
@@ -38,8 +44,10 @@ struct king_tcp_server {
     int fd;
     int port;
     bool h1, h2, advertise;
-    zend_string *name;
+    zend_string *name, *body_dir;
     SSL_CTX *ctx;
+    king_tcp_host *hosts;
+    unsigned host_count;
     king_server_http3_runtime_t *runtime;
     king_tcp_peer *peers[KING_TCP_PEERS];
 };
@@ -73,24 +81,27 @@ static king_server_http3_lsquic_stream_state_t *king_tcp_new_stream(king_tcp_pee
     return NULL;
 }
 
-static bool king_tcp_append_body(king_server_http3_lsquic_stream_state_t *s, const void *buf, size_t n)
-{
-    if (!s || s->complete || n > KING_SERVER_HTTP3_MAX_REQUEST_BODY_BYTES - s->request->body_bytes ||
-        n > KING_HTTP3_REQUEST_BODY_BUDGET - s->runtime->buffered_request_bytes) return false;
-    s->request->body_bytes += n;
-    s->runtime->buffered_request_bytes += n;
-    smart_str_appendl(&s->request->body, buf, n);
-    return true;
-}
+#include "tcp_upload.inc"
+#include "tcp_source.inc"
 
 static void king_tcp_complete(king_server_http3_lsquic_stream_state_t *s)
 {
     king_tcp_server *server = s->tcp_peer->server;
     if (s->complete) return;
     s->complete = true;
+    if (s->body_file) {
+        int fd = s->body_fd;
+        s->body_fd = -1;
+        if (close(fd)) { king_http3_status_response(s, 503); return; }
+    }
     zend_string *a = s->request->authority;
-    zend_string *hostport = strpprintf(0, "%s:%d", ZSTR_VAL(server->name), server->port);
-    bool match = a && (zend_string_equals_ci(a, server->name) || zend_string_equals_ci(a, hostport));
+    const char *name = server->host_count
+        ? SSL_get_servername(s->tcp_peer->ssl, TLSEXT_NAMETYPE_host_name) : ZSTR_VAL(server->name);
+    if (!name) { king_http3_status_response(s, 421); return; }
+    zend_string *hostport = strpprintf(0, "%s:%d", name, server->port);
+    size_t name_len = strlen(name);
+    bool match = a && (zend_string_equals_ci(a, hostport) ||
+        (ZSTR_LEN(a) == name_len && !zend_binary_strcasecmp(ZSTR_VAL(a), name_len, name, name_len)));
     zend_string_release(hostport);
     if (!match) king_http3_status_response(s, 421);
     else if (!s->request->method || !s->request->path || !ZSTR_LEN(s->request->path) ||
@@ -111,6 +122,7 @@ static bool king_tcp_response_header_allowed(zend_string *k)
 #include "tcp_http2.inc"
 #endif
 #ifdef KING_SERVER_HTTP_PARSER
+#include "tcp_websocket.inc"
 #include "tcp_http1.inc"
 #endif
 
@@ -124,6 +136,10 @@ static void king_tcp_reply(king_server_http3_lsquic_stream_state_t *s, zval *rep
     bool head = s->request->method && zend_string_equals_literal(s->request->method, "HEAD");
     bool entity = status != 204 && status != 304 && status != 205;
     size_t length = entity && body ? Z_STRLEN_P(body) : 0;
+    if (s->source) {
+        length = entity ? s->source->remaining : 0;
+        if (head || !entity) s->source->eof = true;
+    }
     p->dirty = true;
     if (p->h2) {
 #ifdef KING_SERVER_NGHTTP2
@@ -167,19 +183,32 @@ static void king_tcp_drop(king_tcp_peer *p)
     efree(p);
 }
 
+static void king_tcp_release_hosts(king_tcp_server *s)
+{
+    for (unsigned i = 0; i < s->host_count; ++i) {
+        zend_string_release(s->hosts[i].name);
+        if (s->hosts[i].ctx != s->ctx) SSL_CTX_free(s->hosts[i].ctx);
+    }
+    if (s->hosts) efree(s->hosts);
+    SSL_CTX_free(s->ctx);
+}
+
 static void king_tcp_destroy(king_tcp_server *s)
 {
     if (!s) return;
     for (unsigned i = 0; i < KING_TCP_PEERS; i++)
         if (s->peers[i]) king_tcp_drop(s->peers[i]);
     if (s->fd >= 0) close(s->fd);
-    SSL_CTX_free(s->ctx);
+    king_tcp_release_hosts(s);
+    if (s->body_dir) zend_string_release(s->body_dir);
     zend_string_release(s->name);
     efree(s);
 }
 
+#include "tcp_vhosts.inc"
+
 static bool king_tcp_open(king_server_http3_runtime_t *rt, const king_server_http3_options_t *o,
-                          zend_string *name, int port)
+                          zend_string *name, int port, HashTable *hosts, zend_string *body_dir)
 {
     if (!o->enable_tcp || (o->enable_h2 && !o->allow_h2)) {
         king_set_error("TCP fallback conflicts with disabled TCP or HTTP/2.");
@@ -191,8 +220,18 @@ static bool king_tcp_open(king_server_http3_runtime_t *rt, const king_server_htt
 #ifndef KING_SERVER_HTTP_PARSER
     if (o->enable_h1) { king_set_error("HTTP/1.1 fallback requires a King build with libhttp_parser."); return false; }
 #endif
+    char directory[MAXPATHLEN];
+    struct stat info;
+    if (body_dir && (!ZSTR_LEN(body_dir) || php_check_open_basedir(ZSTR_VAL(body_dir)) ||
+            !VCWD_REALPATH(ZSTR_VAL(body_dir), directory) || stat(directory, &info) ||
+            !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 0077) ||
+            access(directory, W_OK | X_OK))) {
+        king_set_error("TCP uploads require a private writable directory owned by the listener.");
+        return false;
+    }
     king_tcp_server *s = ecalloc(1, sizeof(*s));
     s->name = zend_string_copy(name);
+    if (body_dir) s->body_dir = zend_string_init(directory, strlen(directory), 0);
     s->port = port;
     s->h1 = o->enable_h1;
     s->h2 = o->enable_h2;
@@ -211,6 +250,7 @@ static bool king_tcp_open(king_server_http3_runtime_t *rt, const king_server_htt
     s->ctx = king_server_http3_lsquic_create_ssl_ctx(o, "King TCP");
     if (!s->ctx) { king_tcp_destroy(s); return false; }
     SSL_CTX_set_alpn_select_cb(s->ctx, king_tcp_alpn, s);
+    if (!king_tcp_configure_hosts(s, o, hosts)) { king_tcp_destroy(s); return false; }
     rt->tcp = s;
     return true;
 }
@@ -219,7 +259,9 @@ static bool king_tcp_accept_peer(king_tcp_server *s)
 {
     unsigned slot = 0;
     while (slot < KING_TCP_PEERS && s->peers[slot]) slot++;
-    int fd = accept(s->fd, NULL, NULL);
+    struct sockaddr_storage remote = {0};
+    socklen_t remote_len = sizeof(remote);
+    int fd = accept(s->fd, (struct sockaddr *)&remote, &remote_len);
     if (fd < 0) return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED;
     if (slot == KING_TCP_PEERS || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
         king_server_http3_make_socket_nonblocking(fd) != SUCCESS) { close(fd); return true; }
@@ -239,6 +281,12 @@ static bool king_tcp_accept_peer(king_tcp_server *s)
     king_tcp_peer *p = ecalloc(1, sizeof(*p));
     p->fd = fd;
     p->server = s;
+    const void *addr = remote.ss_family == AF_INET
+        ? (const void *)&((struct sockaddr_in *)&remote)->sin_addr
+        : (const void *)&((struct sockaddr_in6 *)&remote)->sin6_addr;
+    if (!inet_ntop(remote.ss_family, addr, p->address, sizeof(p->address))) {
+        close(fd); efree(p); return true;
+    }
     TAILQ_INIT(&p->queue.ready_streams);
     BIO *tls = NULL;
     p->ssl = SSL_new(s->ctx);
@@ -303,7 +351,13 @@ static bool king_tcp_drive(king_tcp_peer *p, short events)
     if (!p->handshake && !king_tcp_handshake(p)) return false;
     if (p->handshake && !p->closing) {
         for (unsigned n = 0; n < 4; n++) {
-            if (!p->h2 && p->streams[0]->complete) break;
+            if (!p->h2 && p->streams[0]->complete) {
+#ifdef KING_SERVER_HTTP_PARSER
+                if (!p->streams[0]->source || !p->streams[0]->source->websocket || p->next_request) break;
+#else
+                break;
+#endif
+            }
             ERR_clear_error();
             int len = SSL_read(p->ssl, buf, sizeof(buf));
             if (len <= 0) { if (!king_tcp_retry_ssl(p->ssl, len)) return false; break; }
@@ -314,7 +368,9 @@ static bool king_tcp_drive(king_tcp_peer *p, short events)
 #endif
             } else {
 #ifdef KING_SERVER_HTTP_PARSER
-                if (!king_tcp_h1_input(p, buf, len)) return false;
+                if (p->streams[0]->source && p->streams[0]->source->websocket)
+                    p->next_request = zend_string_init((const char *)buf, len, 0);
+                else if (!king_tcp_h1_input(p, buf, len)) return false;
 #endif
             }
             if (n == 3) p->dirty = true;
@@ -326,6 +382,19 @@ static bool king_tcp_drive(king_tcp_peer *p, short events)
             if (n < 0) return false;
             if (n > 0) p->out = zend_string_init((const char *)data, n, 0);
         }
+#endif
+#ifdef KING_SERVER_HTTP_PARSER
+        if (p->send_continue) {
+            static const char interim[] = "HTTP/1.1 100 Continue\r\n\r\n";
+            ERR_clear_error();
+            int n = SSL_write(p->ssl, interim, sizeof(interim) - 1);
+            if (n <= 0 && !king_tcp_retry_ssl(p->ssl, n)) return false;
+            if (n > 0) {
+                if ((size_t)n != sizeof(interim) - 1) return false;
+                p->send_continue = false;
+                p->dirty = true;
+            }
+        } else
 #endif
         if (p->out) {
             size_t left = ZSTR_LEN(p->out) - p->sent;
@@ -342,7 +411,9 @@ static bool king_tcp_drive(king_tcp_peer *p, short events)
                     p->sent = 0;
                     if (!p->h2) {
 #ifdef KING_SERVER_HTTP_PARSER
-                        if (!p->keepalive) { SSL_shutdown(p->ssl); p->closing = true; }
+                        if (p->streams[0]->source && !p->streams[0]->source->eof) {
+                            /* The next source read is enabled after TLS consumes this record. */
+                        } else if (!p->keepalive) { SSL_shutdown(p->ssl); p->closing = true; }
                         else if (!king_tcp_h1_next(p)) return false;
 #endif
                     }
@@ -383,6 +454,16 @@ static unsigned king_tcp_pollfds(king_tcp_server *s, struct pollfd *fds, zend_lo
         short events = BIO_ctrl_get_write_guarantee(p->net) ? POLLIN : 0;
         if (p->wire_len || BIO_ctrl_pending(p->net)) events |= POLLOUT;
         fds[count++] = (struct pollfd){.fd = p->fd, .events = events};
+        for (unsigned j = 0; j < KING_HTTP3_MAX_STREAMS_PER_CONNECTION; j++) {
+            king_server_http3_lsquic_stream_state_t *stream = p->streams[j];
+            if (stream && stream->source) {
+                short wanted = king_tcp_source_wants_read(stream) ? POLLIN : 0;
+#ifdef KING_SERVER_HTTP_PARSER
+                if (stream->source->websocket && p->next_request) wanted |= POLLOUT;
+#endif
+                if (wanted) fds[count++] = (struct pollfd){.fd = stream->source->fd, .events = wanted};
+            }
+        }
         int64_t expiry = p->next_stream_deadline ? MIN(p->deadline, p->next_stream_deadline) : p->deadline;
         *wait = MIN(*wait, p->dirty ? 0 : MAX(0, expiry - now));
     }
@@ -397,6 +478,23 @@ static bool king_tcp_service(king_tcp_server *s, struct pollfd *fds)
         king_tcp_peer *p = s->peers[i];
         if (!p) continue;
         short events = fds[count++].revents;
+        for (unsigned j = 0; j < KING_HTTP3_MAX_STREAMS_PER_CONNECTION; j++) {
+            king_server_http3_lsquic_stream_state_t *stream = p->streams[j];
+            if (!stream || !stream->source) continue;
+            bool read_source = king_tcp_source_wants_read(stream);
+            bool write_source = false;
+#ifdef KING_SERVER_HTTP_PARSER
+            write_source = stream->source->websocket && p->next_request;
+#endif
+            if (!read_source && !write_source) continue;
+            short ready = fds[count++].revents;
+#ifdef KING_SERVER_HTTP_PARSER
+            if (write_source && (ready & POLLOUT) && !king_tcp_ws_flush(p)) p->failed = true;
+#endif
+            if (ready & (POLLERR | POLLNVAL)) p->failed = true;
+            if (read_source && (ready & (POLLIN | POLLHUP)) && !king_tcp_source_ready(stream)) p->failed = true;
+            if (!read_source && (ready & POLLHUP)) p->failed = true;
+        }
         if (p->next_stream_deadline && now >= p->next_stream_deadline) {
             /* The previously oldest stream may already be gone. Scanning
              * only at expiry keeps this work off the normal packet path. */
