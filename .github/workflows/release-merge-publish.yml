@@ -258,21 +258,7 @@ jobs:
         run: bash ./infra/scripts/toolchain-lock.sh --github-output "${GITHUB_OUTPUT}"
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            autoconf \
-            automake \
-            bison \
-            build-essential \
-            clang \
-            cmake \
-            libssl-dev \
-            libcurl4-openssl-dev \
-            libtool \
-            ninja-build \
-            pkg-config \
-            re2c
+        run: bash ./infra/scripts/install-ci-system-dependencies.sh
 
       - name: Build canonical release profile
         working-directory: extension
@@ -293,6 +279,8 @@ jobs:
 
       - name: Verify release-artifact supply-chain integrity
         working-directory: extension
+        env:
+          KING_VERIFY_PACKAGE_TCP: '1'
         run: ../infra/scripts/verify-release-supply-chain.sh --archive "${{ steps.package.outputs.archive_path }}" --expected-git-commit "${{ needs.resolve-release-merge.outputs.release-commit }}"
 
       - name: Verify packaged clean-host install path

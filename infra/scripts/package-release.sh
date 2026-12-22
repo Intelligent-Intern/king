@@ -343,6 +343,7 @@ Package: \`${PACKAGE_BASENAME}\`
 Version: \`${VERSION}\`
 Git commit: \`${GIT_COMMIT}\`
 PHP API: \`${PHP_API}\`
+PHP build version: \`$(php-config --version)\`
 Platform: \`${OS_NAME}/${ARCH_NAME}\`
 
 ## Contents
@@ -356,6 +357,10 @@ Platform: \`${OS_NAME}/${ARCH_NAME}\`
 - \`SHA256SUMS\`
 
 ## Install
+
+Use the PHP build version shown above. An older patch release can lack symbols
+even when the API number matches. On Ubuntu, install \`libhttp-parser2.9\` and
+\`libnghttp2-14\` before loading the module.
 
 1. Copy \`modules/king.so\` into your PHP extension directory or reference it by absolute path.
 2. Keep \`runtime/liblsquic.so\` readable and set \`KING_LSQUIC_LIBRARY\` to its absolute path when using HTTP/3.

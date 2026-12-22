@@ -578,4 +578,11 @@ PHP
 echo "Running packaged smoke test..."
 "${PACKAGE_DIR}/bin/smoke.sh"
 
+# Current release builds promise both TCP protocols. Run the actual archive,
+# including its launcher and runtime, without the source-build PHPT skip rules.
+if [[ "${KING_VERIFY_PACKAGE_TCP:-0}" == 1 ]]; then
+    echo "Testing packaged HTTP/1.1 and HTTP/2 listeners..."
+    python3 -B "${SCRIPT_DIR}/../../extension/tests/server_vhosts_peer.py" "${PHP_BIN}" "${PACKAGE_DIR}"
+fi
+
 echo "Release package verified: ${ARCHIVE_PATH}"

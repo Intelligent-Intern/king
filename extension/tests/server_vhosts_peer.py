@@ -13,7 +13,12 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 php = sys.argv[1]
-module = root / "extension/modules/king.so"
+if len(sys.argv) == 3:
+    root = Path(sys.argv[2]).resolve(strict=True)
+    module = root / "modules/king.so"
+    os.environ["KING_LSQUIC_LIBRARY"] = str(root / "runtime/liblsquic.so")
+else:
+    module = root / "extension/modules/king.so"
 with tempfile.TemporaryDirectory() as path:
     tmp = Path(path)
     def issue_cert(name):
