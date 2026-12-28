@@ -44,7 +44,7 @@ cd king
 ```
 
 The script generates a one-day local certificate, starts two PHP workers
-using the published King 1.3.1 image and binds TCP and UDP to loopback on
+using the published King 2.0.0 image and binds TCP and UDP to loopback on
 port 8443. Once the server prints `READY`, paste the printed curl command
 into a second terminal. With HTTP/2 enabled in curl, the response is
 

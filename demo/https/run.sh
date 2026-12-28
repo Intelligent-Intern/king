@@ -16,5 +16,5 @@ docker run --rm --init --user "$(id -u):$(id -g)" --cap-drop=ALL \
     -p 127.0.0.1:8443:8443/tcp -p 127.0.0.1:8443:8443/udp \
     -v "$tls:/tls:ro" -v "$here/handler.php:/app/handler.php:ro" \
     -v "$here/king.ini:/etc/php/8.5/cli/conf.d/99-demo.ini:ro" \
-    intelligentintern/king:v1.3.1 php /opt/king/package/bin/king-webserver \
+    intelligentintern/king:v2.0.0 php /opt/king/package/bin/king-webserver \
     0.0.0.0 8443 localhost /app/handler.php

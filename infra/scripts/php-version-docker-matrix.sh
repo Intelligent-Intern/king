@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./infra/scripts/php-version-docker-matrix.sh [--php-versions 8.1,8.2,...] [--build-jobs N] [--skip-container-smoke] [--artifact-dir DIR]
+Usage: ./infra/scripts/php-version-docker-matrix.sh [--php-versions 8.5,8.6] [--build-jobs N] [--skip-container-smoke] [--artifact-dir DIR]
 
 Builds a local Ubuntu 24.04 runner image for each requested PHP version, runs
 the repo-local King build and PHPT suite inside that container, and then can
@@ -14,7 +14,7 @@ EOF
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-PHP_VERSIONS_CSV="${PHP_VERSIONS:-8.1,8.2,8.3,8.4,8.5}"
+PHP_VERSIONS_CSV="${PHP_VERSIONS:-8.5,8.6}"
 BUILD_JOBS="${BUILD_JOBS:-4}"
 RUN_CONTAINER_SMOKE=1
 RUNNER_IMAGE_PREFIX="${RUNNER_IMAGE_PREFIX:-king-php-matrix-runner}"

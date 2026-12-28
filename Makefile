@@ -79,5 +79,5 @@ help:
 		'  release-package        Build the release archive' \
 		'  release-package-verify Build the release archive and verify reproducibility' \
 		'  container-smoke        Build runtime containers and run install smoke' \
-		'  docker-php-matrix      Run build/test/runtime checks across PHP 8.1-8.5 containers' \
+		'  docker-php-matrix      Run build/test/runtime checks across PHP 8.5-8.6 containers' \
 		'  clean                  Remove generated build and artifact output'

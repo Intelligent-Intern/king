@@ -114,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-version: ['8.1', '8.2', '8.3', '8.4', '8.5']
+        php-version: ['8.5']
 
     steps:
       - name: Checkout release merge commit
@@ -208,28 +208,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - php-version: "8.1"
+          - php-version: "8.6"
             runner: ubuntu-24.04
             arch-label: linux-amd64
-          - php-version: "8.1"
-            runner: ubuntu-24.04-arm
-            arch-label: linux-arm64
-          - php-version: "8.2"
-            runner: ubuntu-24.04
-            arch-label: linux-amd64
-          - php-version: "8.2"
-            runner: ubuntu-24.04-arm
-            arch-label: linux-arm64
-          - php-version: "8.3"
-            runner: ubuntu-24.04
-            arch-label: linux-amd64
-          - php-version: "8.3"
-            runner: ubuntu-24.04-arm
-            arch-label: linux-arm64
-          - php-version: "8.4"
-            runner: ubuntu-24.04
-            arch-label: linux-amd64
-          - php-version: "8.4"
+          - php-version: "8.6"
             runner: ubuntu-24.04-arm
             arch-label: linux-arm64
           - php-version: "8.5"
@@ -246,7 +228,12 @@ jobs:
           ref: ${{ needs.resolve-release-merge.outputs.release-commit }}
           submodules: recursive
 
+      - name: Build pinned PHP 8.6 CLI
+        if: matrix.php-version == '8.6'
+        run: bash infra/scripts/build-php86.sh
+
       - name: Setup PHP ${{ matrix.php-version }}
+        if: matrix.php-version == '8.5'
         uses: shivammathur/setup-php@v2
         with:
           php-version: "${{ matrix.php-version }}"
@@ -286,6 +273,14 @@ jobs:
       - name: Verify packaged clean-host install path
         working-directory: extension
         run: ../infra/scripts/install-package-matrix.sh --archive "${{ steps.package.outputs.archive_path }}" --php-bins php
+
+      - name: Preserve tested PHP CLI
+        if: matrix.php-version == '8.6'
+        uses: actions/upload-artifact@v6
+        with:
+          name: cli86-${{ matrix.arch-label }}
+          path: ${{ runner.temp }}/cli86
+          if-no-files-found: error
 
       - name: Upload release package artifact
         uses: actions/upload-artifact@v6
@@ -354,49 +349,13 @@ jobs:
       - name: Download packaged release artifacts
         uses: actions/download-artifact@v7
         with:
-          name: king-release-package-php8.1-linux-amd64
+          name: king-release-package-php8.6-linux-amd64
           path: release-assets
 
       - name: Download packaged release artifacts
         uses: actions/download-artifact@v7
         with:
-          name: king-release-package-php8.1-linux-arm64
-          path: release-assets
-
-      - name: Download packaged release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: king-release-package-php8.2-linux-amd64
-          path: release-assets
-
-      - name: Download packaged release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: king-release-package-php8.2-linux-arm64
-          path: release-assets
-
-      - name: Download packaged release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: king-release-package-php8.3-linux-amd64
-          path: release-assets
-
-      - name: Download packaged release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: king-release-package-php8.3-linux-arm64
-          path: release-assets
-
-      - name: Download packaged release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: king-release-package-php8.4-linux-amd64
-          path: release-assets
-
-      - name: Download packaged release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: king-release-package-php8.4-linux-arm64
+          name: king-release-package-php8.6-linux-arm64
           path: release-assets
 
       - name: Download packaged release artifacts
@@ -640,18 +599,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-version: ['8.1', '8.2', '8.3', '8.4', '8.5']
+        php-version: ['8.5', '8.6']
         include:
-          - php-version: '8.1'
-            platforms: linux/amd64,linux/arm64
-            latest: false
-          - php-version: '8.2'
-            platforms: linux/amd64,linux/arm64
-            latest: false
-          - php-version: '8.3'
-            platforms: linux/amd64,linux/arm64
-            latest: false
-          - php-version: '8.4'
+          - php-version: '8.6'
             platforms: linux/amd64,linux/arm64
             latest: false
           - php-version: '8.5'
@@ -677,6 +627,13 @@ jobs:
           name: king-release-package-php${{ matrix.php-version }}-linux-arm64
           path: dist/docker-packages/php${{ matrix.php-version }}/linux-arm64
 
+      - name: Download native PHP 8.6 runtimes
+        if: matrix.php-version == '8.6'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: cli86-*
+          path: dist/docker-packages
+
       - name: Prepare runtime image metadata
         id: meta
         run: |
@@ -686,6 +643,9 @@ jobs:
           owner_lc="$(printf '%s' "${GITHUB_REPOSITORY%%/*}" | tr '[:upper:]' '[:lower:]')"
           repo_lc="$(printf '%s' "${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
           php_base_image="${REGISTRY}/${owner_lc}/${repo_lc}-php-base:php${{ matrix.php-version }}-main"
+          if [[ "${{ matrix.php-version }}" == 8.6 ]]; then
+            php_base_image="ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852"
+          fi
           revision="${{ needs.resolve-release-merge.outputs.release-commit }}"
           short_sha="$(printf '%s' "${revision}" | cut -c1-12)"
 

@@ -227,7 +227,7 @@ if test "$PHP_KING" != "no"; then
     fi
 
     dnl ---------------------------------------------------------------------------
-    dnl PHP version check: require PHP 8.1+
+    dnl PHP version check: require PHP 8.5+
     dnl ---------------------------------------------------------------------------
     if test -z "$PHP_VERSION"; then
         AC_MSG_CHECKING([for PHP version])
@@ -237,8 +237,8 @@ if test "$PHP_KING" != "no"; then
 
     PHP_VERSION_ID=`$PHP_CONFIG --vernum 2>/dev/null`
     if test -n "$PHP_VERSION_ID"; then
-        if test "$PHP_VERSION_ID" -lt "80100"; then
-            AC_MSG_ERROR([King requires PHP 8.1 or newer. Found: $PHP_VERSION])
+        if test "$PHP_VERSION_ID" -lt "80500"; then
+            AC_MSG_ERROR([King requires PHP 8.5 or newer. Found: $PHP_VERSION])
         fi
     fi
 

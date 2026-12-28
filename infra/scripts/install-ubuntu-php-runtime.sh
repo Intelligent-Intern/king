@@ -155,10 +155,8 @@ done
 # Reject an outdated mirror instead of publishing a vulnerable supported runtime.
 minimum_version=""
 case "${PHP_VERSION}" in
-    8.2) minimum_version=8.2.35 ;;
-    8.3) minimum_version=8.3.36 ;;
-    8.4) minimum_version=8.4.27 ;;
-    8.5) minimum_version=8.5.12 ;;
+    8.5) minimum_version=8.5.13 ;;
+    8.6) minimum_version=8.6.1 ;;
 esac
 installed_version="$("/usr/bin/php${PHP_VERSION}" -n -r 'echo PHP_VERSION;')"
 if [[ -n "${minimum_version}" ]] && ! dpkg --compare-versions "${installed_version}" ge "${minimum_version}"; then

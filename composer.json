@@ -9,7 +9,7 @@
         "issues": "https://github.com/Intelligent-Intern/king/issues"
     },
     "require": {
-        "php": ">=8.1",
+        "php": ">=8.5",
         "lib-curl": "*"
     },
     "php-ext": {
