@@ -109,7 +109,7 @@ def exercise(directory):
                 f'king.tls_default_ca_file="{cert}"\nking.security_allow_config_override=1\n')
     handler = directory / 'handler.php'
     handler.write_text("""<?php return static function ($r) {
-        if ($r['protocol'] === 'http/2' && ($r['headers']['cookie'] ?? null) !== 'consent=no; session=test') {
+        if (in_array($r['uri'], ['/held', '/fast'], true) && ($r['headers']['cookie'] ?? null) !== 'consent=no; session=test') {
             return ['status' => 400, 'body' => 'split cookies'];
         }
         return ['status' => 201, 'headers' => ['x-worker' => (string)getmypid(), 'x-authority' => $r['authority']],
