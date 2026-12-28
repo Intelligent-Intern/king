@@ -18,6 +18,7 @@ EOF
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/php-api.sh"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 EXT_DIR="${ROOT_DIR}/extension"
 LSQUIC_BOOTSTRAP_SCRIPT="${SCRIPT_DIR}/bootstrap-lsquic.sh"
@@ -276,12 +277,7 @@ if [[ -z "${VERSION}" ]]; then
     exit 1
 fi
 
-PHP_API="$(php-config --phpapi 2>/dev/null || true)"
-if [[ -z "${PHP_API}" ]]; then
-    echo "Failed to resolve PHP API number via php-config --phpapi." >&2
-    exit 1
-fi
-
+PHP_API="$(king_php_api php-config)"
 OS_NAME="$(normalize_os_name "$(uname -s)")"
 ARCH_NAME="$(normalize_arch_name "$(uname -m)")"
 GIT_SHORT="$(resolve_git_short)"
