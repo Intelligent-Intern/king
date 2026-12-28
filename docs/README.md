@@ -1,16 +1,11 @@
 # King Primitives
 
-This documentation shows the public King primitives in practical terms without
-release language. Each primitive follows the same structure:
+[Start an HTTPS server](../README.md#run-the-demo) · [Build King](runtime-guide.md#build) ·
+[Listener architecture](http3-server-architecture.md) · [Adaptive polling](listener-polling.md) ·
+[Benchmarks](server-performance.md)
 
-- Function, example 1: compact example
-- Function, example 2: extended example
-- OO, example 1: compact example
-- OO, example 2: extended example
-
-If King does not export a native OO class for a primitive yet, the respective
-file states that explicitly. In that case the OO examples are small userland
-adapters around the real `king_*` functions.
+The guides below cover procedural and object-oriented PHP APIs. Where a guide
+uses a userland adapter, it identifies the native functions underneath it.
 
 ## Table of Contents
 
@@ -37,7 +32,6 @@ adapters around the real `king_*` functions.
 - [RTP](rtp.md)
 - [DB Ingest](db-ingest.md)
 - [Local Quantized Inference](inference.md)
-- [Inference 3D Transformer Flow](inference/index.html)
 - [Fine-Tuning Preparation](fine-tuning.md)
 - [GPU Readiness Runbook](gpu-readiness.md)
 - [OpenAI-Compatible Inference Router](openai-compatible-inference.md)
