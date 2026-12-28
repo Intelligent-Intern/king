@@ -1,3 +1,23 @@
+/* HTTP/2 and HTTP/3 allow splitting Cookie across fields. Reassemble once,
+ * in wire order, before handing the request to PHP or a FastCGI adapter. */
+static void king_join_request_cookies(zval *headers)
+{
+    zval *cookies = zend_hash_str_find(Z_ARRVAL_P(headers), ZEND_STRL("cookie"));
+    if (!cookies || Z_TYPE_P(cookies) != IS_ARRAY) return;
+
+    smart_str joined = {0};
+    zval *part;
+    bool first = true;
+    ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(cookies), part) {
+        if (!first) smart_str_appends(&joined, "; ");
+        smart_str_append(&joined, Z_STR_P(part));
+        first = false;
+    } ZEND_HASH_FOREACH_END();
+    smart_str_0(&joined);
+    zval_ptr_dtor(cookies);
+    ZVAL_STR(cookies, joined.s ? joined.s : ZSTR_EMPTY_ALLOC());
+}
+
 static zend_result king_server_http3_add_header_value(
     zval *headers,
     const char *name,
@@ -162,6 +182,7 @@ static zend_result king_server_http3_build_wire_request(
     add_assoc_str(request, "uri", zend_string_copy(state->path));
     add_assoc_string(request, "version", "HTTP/3");
     add_assoc_str(request, "host", zend_string_copy(authority));
+    king_join_request_cookies(&state->headers);
     add_assoc_zval(request, "headers", &state->headers);
     state->headers_initialized = false;
 

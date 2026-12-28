@@ -15,6 +15,7 @@ import tempfile
 def exercise_listener(port, cert):
     """Hold idle TLS peers while traffic moves between slots and bursts."""
     ctx = ssl.create_default_context(cafile=str(cert))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.set_alpn_protocols(["http/1.1"])
     request = f"GET / HTTP/1.1\r\nHost: one.test:{port}\r\n\r\n".encode()
 

@@ -21,7 +21,7 @@ $output = [];
 $status = 1;
 exec('bash ' . escapeshellarg($containerScript) . ' --help 2>&1', $output, $status);
 var_dump($status === 0);
-var_dump(str_contains(implode("\n", $output), '--php-versions 8.1,8.2,8.3,...'));
+var_dump(str_contains(implode("\n", $output), '--php-versions 8.5,8.6'));
 
 $ci = (string) file_get_contents($ciWorkflow);
 $release = (string) file_get_contents($releaseWorkflow);
@@ -48,8 +48,8 @@ var_dump(str_contains($release, 'release-commit'));
 
 $runtime = (string) file_get_contents($runtimeDockerfile);
 var_dump(str_contains($runtime, 'source=dist/docker-packages'));
-var_dump(str_contains($runtime, 'extension=/opt/king/package/modules/king.so'));
-var_dump(str_contains($runtime, 'PHP_BIN=php /opt/king/package/bin/smoke.sh'));
+var_dump(str_contains(file_get_contents($rootDir . '/infra/scripts/assemble-php-runtime.sh'), 'extension=/opt/king/package/modules/king.so'));
+var_dump(str_contains($runtime, 'php -d king.security_allow_config_override=1 /opt/king/package/bin/smoke.php'));
 ?>
 --EXPECT--
 bool(true)

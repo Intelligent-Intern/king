@@ -158,6 +158,7 @@ static void king_http3_build_handler_request(king_server_http3_lsquic_stream_sta
 #endif
     if (req->authority) add_assoc_str(request, "authority", zend_string_copy(req->authority));
     king_server_local_add_normalized_target_fields(request);
+    king_join_request_cookies(&req->headers);
     Z_TRY_ADDREF(req->headers);
     add_assoc_zval(request, "headers", &req->headers);
     if (s->body_file) {

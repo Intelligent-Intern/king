@@ -14,6 +14,8 @@ processing QUIC packets and streaming responses to other clients.
 
 [Run the demo](#run-the-demo) · [Benchmarks](#performance) · [Build from source](docs/runtime-guide.md#build) · [API examples](docs/README.md)
 
+**King 2.0** targets PHP 8.5 and 8.6 NTS on Linux amd64 and arm64. The default Docker image runs PHP 8.5. For PHP 8.6 use `ghcr.io/intelligent-intern/king:php8.6`. SQLite is omitted from the bundled runtimes.
+
 ## Run the demo
 
 This is the [entire handler](demo/https/handler.php). A worker loads it once

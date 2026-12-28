@@ -68,11 +68,12 @@ def native_tcp_sessions(port, cert):
     ctx.set_alpn_protocols(['h2'])
     with socket.create_connection(('127.0.0.1', port), 3) as raw:
         with ctx.wrap_socket(raw, server_hostname='localhost') as tls:
-            h2 = H2Connection(config=H2Configuration(client_side=True))
+            h2 = H2Connection(config=H2Configuration(client_side=True, normalize_outbound_headers=False))
             h2.initiate_connection()
             for sid, name in [(1, 'held'), (3, 'fast'), (5, 'cancel')]:
                 h2.send_headers(sid, [(':method', 'POST'), (':scheme', 'https'),
-                                      (':authority', 'localhost'), (':path', '/' + name)], end_stream=(sid == 3))
+                                      (':authority', 'localhost'), (':path', '/' + name),
+                                      ('cookie', 'consent=no'), ('cookie', 'session=test')], end_stream=(sid == 3))
             h2.reset_stream(5)
             tls.sendall(h2.data_to_send())
             bodies = {1: bytearray(), 3: bytearray()}
@@ -108,6 +109,9 @@ def exercise(directory):
                 f'king.tls_default_ca_file="{cert}"\nking.security_allow_config_override=1\n')
     handler = directory / 'handler.php'
     handler.write_text("""<?php return static function ($r) {
+        if ($r['protocol'] === 'http/2' && ($r['headers']['cookie'] ?? null) !== 'consent=no; session=test') {
+            return ['status' => 400, 'body' => 'split cookies'];
+        }
         return ['status' => 201, 'headers' => ['x-worker' => (string)getmypid(), 'x-authority' => $r['authority']],
             'body' => $r['protocol'].' '.$r['uri'].' '.$r['body']];
     };""")
