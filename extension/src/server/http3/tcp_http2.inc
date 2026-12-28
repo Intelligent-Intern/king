@@ -58,6 +58,7 @@ static int king_tcp_h2_close(nghttp2_session *session, int32_t id, uint32_t reas
         if (p->streams[i] && p->streams[i]->request->stream_id == (uint64_t)id) {
             king_server_http3_free_stream_state(p->streams[i]);
             p->streams[i] = NULL;
+            p->source_slots &= ~(UINT64_C(1) << i);
             break;
         }
     }

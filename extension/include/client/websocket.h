@@ -87,7 +87,7 @@ static inline king_ws_object *
 php_king_ws_obj_from_zend(zend_object *obj)
 {
     return (king_ws_object *)
-        ((char*)obj - XtOffsetOf(king_ws_object, std));
+        ((char*)obj - offsetof(king_ws_object, std));
 }
 
 /**

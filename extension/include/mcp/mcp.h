@@ -59,14 +59,14 @@ static inline king_mcp_object *
 php_king_mcp_obj_from_zend(zend_object *obj)
 {
     return (king_mcp_object *)
-        ((char*)obj - XtOffsetOf(king_mcp_object, std));
+        ((char*)obj - offsetof(king_mcp_object, std));
 }
 
 static inline king_mcp_server_object *
 php_king_mcp_server_obj_from_zend(zend_object *obj)
 {
     return (king_mcp_server_object *)
-        ((char*)obj - XtOffsetOf(king_mcp_server_object, std));
+        ((char*)obj - offsetof(king_mcp_server_object, std));
 }
 
 /* --- PHP Function Prototypes --- */

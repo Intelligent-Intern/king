@@ -161,6 +161,10 @@ typedef struct _king_server_http3_response_state {
     bool close_sent;
 } king_server_http3_response_state_t;
 
+#if defined(KING_HTTP3_BACKEND_LSQUIC)
+#include "http3/listener_poll.inc"
+#endif
+
 typedef struct _king_server_http3_runtime {
     int socket_fd;
     struct sockaddr_storage local_addr;
@@ -175,6 +179,7 @@ typedef struct _king_server_http3_runtime {
     int64_t next_metric_tick_ms;
     struct king_tcp_server *tcp;
     struct king_http3_worker_pool *workers;
+    king_listener_poll readiness;
     TAILQ_HEAD(, king_http3_connection) ready_connections;
     TAILQ_HEAD(, _king_server_http3_lsquic_stream_state) waiting_streams;
     TAILQ_HEAD(, _king_server_http3_lsquic_stream_state) reading_streams;

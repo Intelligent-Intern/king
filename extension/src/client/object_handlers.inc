@@ -68,7 +68,7 @@ static void king_response_object_handlers_init(void)
         &std_object_handlers,
         sizeof(zend_object_handlers)
     );
-    king_response_object_handlers.offset = XtOffsetOf(king_response_object, std);
+    king_response_object_handlers.offset = offsetof(king_response_object, std);
     king_response_object_handlers.free_obj = king_response_object_free;
     king_response_object_handlers.clone_obj = NULL;
     king_ce_response->create_object = king_response_object_create;
@@ -81,7 +81,7 @@ static void king_http_client_object_handlers_init(void)
         &std_object_handlers,
         sizeof(zend_object_handlers)
     );
-    king_http_client_object_handlers.offset = XtOffsetOf(king_http_client_object, std);
+    king_http_client_object_handlers.offset = offsetof(king_http_client_object, std);
     king_http_client_object_handlers.free_obj = king_http_client_object_free;
     king_http_client_object_handlers.clone_obj = NULL;
     king_ce_client_http->create_object = king_http_client_object_create;

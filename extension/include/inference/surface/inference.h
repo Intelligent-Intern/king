@@ -645,14 +645,14 @@ static inline king_inference_model_object *
 php_king_inference_model_obj_from_zend(zend_object *obj)
 {
     return (king_inference_model_object *)
-        ((char*)obj - XtOffsetOf(king_inference_model_object, std));
+        ((char*)obj - offsetof(king_inference_model_object, std));
 }
 
 static inline king_inference_stream_object *
 php_king_inference_stream_obj_from_zend(zend_object *obj)
 {
     return (king_inference_stream_object *)
-        ((char*)obj - XtOffsetOf(king_inference_stream_object, std));
+        ((char*)obj - offsetof(king_inference_stream_object, std));
 }
 
 #endif /* KING_INFERENCE_H */

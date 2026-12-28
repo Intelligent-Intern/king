@@ -113,6 +113,7 @@ static bool king_tcp_h1_next(king_tcp_peer *p)
 {
     king_server_http3_free_stream_state(p->streams[0]);
     p->streams[0] = NULL;
+    p->source_slots = 0;
     if (!king_tcp_new_stream(p, 1)) return false;
     http_parser_init(&p->parser, HTTP_REQUEST);
     p->parser.data = p;

@@ -22,7 +22,7 @@ static inline king_xslt_processor_object *
 php_king_xslt_processor_obj_from_zend(zend_object *obj)
 {
     return (king_xslt_processor_object *)
-        ((char*)obj - XtOffsetOf(king_xslt_processor_object, std));
+        ((char*)obj - offsetof(king_xslt_processor_object, std));
 }
 
 PHP_FUNCTION(king_xslt_engine_status);

@@ -14,7 +14,7 @@ struct king_http3_connection {
 
 typedef struct {
     int fd;
-    bool bounded, eof, deferred, websocket;
+    bool bounded, eof, deferred, websocket, regular_file;
     size_t remaining, offset, used;
     unsigned char data[16384];
 } king_tcp_source;
@@ -22,6 +22,7 @@ typedef struct {
 struct _king_server_http3_lsquic_stream_state {
     king_tcp_source *source;
     struct king_tcp_peer *tcp_peer;
+    unsigned tcp_slot;
     int64_t tcp_deadline;
     zend_string *body_file;
     int body_fd;
@@ -112,6 +113,7 @@ static void king_server_http3_free_stream_state(king_server_http3_lsquic_stream_
 {
     king_http3_end_read(state);
     if (state->source) {
+        if (state->runtime) king_listener_forget(&state->runtime->readiness, state->source->fd);
         close(state->source->fd);
         efree(state->source);
     }
