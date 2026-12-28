@@ -1,12 +1,13 @@
-# King PHP runtime 1.3.0
+# King PHP runtime 1.3.1
 
-King 1.3.0 adds HTTPS virtual hosts, TCP certificate reloads, file-backed
+King 1.3.1 updates Ubuntu libc6 and libc-bin to 2.39-0ubuntu8.14 or later.
+It includes HTTPS virtual hosts, TCP certificate reloads, file-backed
 uploads and streaming responses to the PHP runtime for Linux amd64 and arm64.
 The image includes PHP 8.5.12 or later and keeps the existing IIBIN wire format.
 
 ```bash
-docker pull intelligentintern/king:v1.3.0
-docker run --rm intelligentintern/king:v1.3.0 \
+docker pull intelligentintern/king:v1.3.1
+docker run --rm intelligentintern/king:v1.3.1 \
   php -r 'echo "PHP ", PHP_VERSION, " King ", phpversion("king"), PHP_EOL;'
 ```
 
@@ -22,7 +23,7 @@ before selecting TCP-only operation. Publish the TCP port for HTTPS and
 the UDP port when serving HTTP/3. For file-backed uploads, use a writable
 directory with mode 0700 owned by the listener user and a separate size limit.
 
-See [Running the server](https://github.com/Intelligent-Intern/king/blob/v1.3.0/docs/http3.md#running-the-server)
+See [Running the server](https://github.com/Intelligent-Intern/king/blob/v1.3.1/docs/http3.md#running-the-server)
 for a working configuration. Recreate the container to update the King binary.
 SIGHUP reloads TCP certificates only.
 
@@ -36,7 +37,7 @@ SIGHUP reloads TCP certificates only.
   integers or canonical decimal strings above `PHP_INT_MAX`.
 - UTF-8, finite-number and field-tag validation aligned with the Python and
   JavaScript schema codecs.
-- PHP 8.5.12 or later runtime and an explicit King 1.3.0 version inside the image.
+- PHP 8.5.12 or later runtime and an explicit King 1.3.1 version inside the image.
 - Migration notes in `/opt/king/package/docs/IIBIN-MIGRATION.md`.
 
 **Legacy JavaScript 1.x payloads use different formats.** Use its matching
@@ -53,7 +54,7 @@ the King binary loaded by PHP; pull and recreate this runtime separately.
 ## Example
 
 ```bash
-docker run --rm intelligentintern/king:v1.3.0 php -r '
+docker run --rm intelligentintern/king:v1.3.1 php -r '
 King\IIBIN::defineSchema("Counter", [
     "value" => ["tag" => 1, "type" => "uint64"],
 ]);
