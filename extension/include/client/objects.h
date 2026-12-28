@@ -59,28 +59,28 @@ static inline king_session_object *
 php_king_obj_from_zend(zend_object *obj)
 {
     return (king_session_object *)
-        ((char*)obj - XtOffsetOf(king_session_object, std));
+        ((char*)obj - offsetof(king_session_object, std));
 }
 
 static inline king_stream_object *
 php_king_stream_obj_from_zend(zend_object *obj)
 {
     return (king_stream_object *)
-        ((char*)obj - XtOffsetOf(king_stream_object, std));
+        ((char*)obj - offsetof(king_stream_object, std));
 }
 
 static inline king_response_object *
 php_king_response_obj_from_zend(zend_object *obj)
 {
     return (king_response_object *)
-        ((char*)obj - XtOffsetOf(king_response_object, std));
+        ((char*)obj - offsetof(king_response_object, std));
 }
 
 static inline king_http_client_object *
 php_king_http_client_obj_from_zend(zend_object *obj)
 {
     return (king_http_client_object *)
-        ((char*)obj - XtOffsetOf(king_http_client_object, std));
+        ((char*)obj - offsetof(king_http_client_object, std));
 }
 
 zend_result king_response_object_init_from_array(zval *target, zval *payload);

@@ -33,6 +33,7 @@ static void king_http3_listener_destroy(zend_resource *resource)
 {
     king_server_http3_runtime_t *runtime = resource->ptr;
 #if defined(KING_HTTP3_BACKEND_LSQUIC)
+    king_listener_reset(&runtime->readiness);
     king_tcp_destroy(runtime->tcp);
 #endif
     king_server_http3_runtime_destroy(runtime);
@@ -157,6 +158,7 @@ static void king_http3_build_handler_request(king_server_http3_lsquic_stream_sta
 #endif
     if (req->authority) add_assoc_str(request, "authority", zend_string_copy(req->authority));
     king_server_local_add_normalized_target_fields(request);
+    king_join_request_cookies(&req->headers);
     Z_TRY_ADDREF(req->headers);
     add_assoc_zval(request, "headers", &req->headers);
     if (s->body_file) {
@@ -238,8 +240,9 @@ static zend_result king_http3_listener_tick(king_server_http3_runtime_t *runtime
         }
         tick = MIN(tick, runtime->next_metric_tick_ms - now);
     }
-    int rc = poll(fds, base + nfds, (int)tick);
+    int rc = king_listener_wait(&runtime->readiness, fds, base + nfds, (int)tick);
     if (rc < 0 && errno == EINTR) return SUCCESS;
+    king_listener_metrics(&runtime->readiness);
     if (rc < 0 || (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
         king_server_local_set_errorf("%s() UDP socket poll failed", name);
         return FAILURE;
@@ -276,7 +279,7 @@ static zend_result king_http3_listener_tick(king_server_http3_runtime_t *runtime
             king_http3_unqueue_stream(oldest);
             king_http3_status_response(oldest, 503);
         }
-        king_http3_service_workers(pool, fds + 1);
+        king_http3_service_workers(pool, fds + 1, &runtime->readiness);
         idle = king_http3_idle_worker(pool);
         if (!idle && pool->live) return SUCCESS;
     }

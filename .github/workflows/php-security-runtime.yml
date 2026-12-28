@@ -6,11 +6,11 @@ on:
       php-patch-version:
         description: Official PHP security release
         required: true
-        default: '8.4.27'
+        default: '8.5.13'
       php-minor-version:
         description: Existing King runtime PHP minor version
         required: true
-        default: '8.4'
+        default: '8.5'
 
 permissions:
   contents: read

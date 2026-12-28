@@ -18,7 +18,7 @@ static inline king_config_object *
 php_king_config_obj_from_zend(zend_object *obj)
 {
     return (king_config_object *)
-        ((char*)obj - XtOffsetOf(king_config_object, std));
+        ((char*)obj - offsetof(king_config_object, std));
 }
 
 #endif /* KING_CONFIG_OBJECT_H */

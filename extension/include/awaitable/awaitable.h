@@ -49,7 +49,7 @@ static inline king_awaitable_object *
 php_king_awaitable_obj_from_zend(zend_object *obj)
 {
     return (king_awaitable_object *)
-        ((char*)obj - XtOffsetOf(king_awaitable_object, std));
+        ((char*)obj - offsetof(king_awaitable_object, std));
 }
 
 zend_result king_awaitable_create(

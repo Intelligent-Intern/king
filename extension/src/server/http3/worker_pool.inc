@@ -327,7 +327,7 @@ static void king_http3_replace_worker(king_http3_worker_pool *pool, king_http3_w
     }
 }
 
-static void king_http3_service_workers(king_http3_worker_pool *pool, const struct pollfd *fds)
+static void king_http3_service_workers(king_http3_worker_pool *pool, const struct pollfd *fds, king_listener_poll *readiness)
 {
     int64_t now = king_server_http3_now_ms();
     for (unsigned i = 0; i < pool->count; i++) {
@@ -358,6 +358,7 @@ static void king_http3_service_workers(king_http3_worker_pool *pool, const struc
         if (ok && !(events & POLLHUP)) continue;
         if (w->target) king_http3_status_response(w->target, expired ? 504 : 502);
         king_http3_clear_job(w);
+        king_listener_forget(readiness, w->fd);
         close(w->fd);
         w->fd = -1;
         if (!w->starting) pool->live--;

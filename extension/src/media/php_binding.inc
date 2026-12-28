@@ -40,7 +40,7 @@ static void king_rtp_socket_object_handlers_init(void)
         &std_object_handlers,
         sizeof(zend_object_handlers)
     );
-    king_rtp_socket_object_handlers.offset = XtOffsetOf(king_rtp_socket_object, std);
+    king_rtp_socket_object_handlers.offset = offsetof(king_rtp_socket_object, std);
     king_rtp_socket_object_handlers.free_obj = king_rtp_socket_object_free;
     king_rtp_socket_object_handlers.clone_obj = NULL;
     king_ce_rtp_socket->create_object = king_rtp_socket_object_create;

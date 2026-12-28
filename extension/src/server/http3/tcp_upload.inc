@@ -39,7 +39,11 @@ static bool king_tcp_append_body(king_server_http3_lsquic_stream_state_t *s, con
             n + memory > KING_TCP_SPOOL_BUDGET - s->runtime->spooled_request_bytes) return false;
     if (!s->body_file) {
         zend_string *path = strpprintf(0, "%s/king-body-XXXXXX", ZSTR_VAL(server->body_dir));
+#if defined(__linux__) && defined(O_CLOEXEC)
+        int fd = mkostemp(ZSTR_VAL(path), O_CLOEXEC);
+#else
         int fd = mkstemp(ZSTR_VAL(path));
+#endif
         if (fd < 0) { zend_string_release(path); return false; }
         s->body_fd = fd;
         s->body_file = path;

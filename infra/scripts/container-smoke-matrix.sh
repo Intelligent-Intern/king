@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./infra/scripts/container-smoke-matrix.sh [--php-versions 8.1,8.2,8.3,...] [--image-prefix NAME] [--artifact-root DIR]
+Usage: ./infra/scripts/container-smoke-matrix.sh [--php-versions 8.5,8.6] [--image-prefix NAME] [--artifact-root DIR]
 
 Builds the runtime Docker image for the requested PHP versions and runs the
 packaged install smoke inside each built container image using already prepared
@@ -15,7 +15,7 @@ EOF
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 EXT_DIR="${ROOT_DIR}/extension"
-PHP_VERSIONS_CSV="${PHP_VERSIONS:-8.1,8.2,8.3,8.4,8.5}"
+PHP_VERSIONS_CSV="${PHP_VERSIONS:-8.5,8.6}"
 IMAGE_PREFIX="${IMAGE_PREFIX:-king-install-smoke}"
 ARTIFACT_ROOT="${ARTIFACT_ROOT:-${ROOT_DIR}/dist/docker-packages}"
 

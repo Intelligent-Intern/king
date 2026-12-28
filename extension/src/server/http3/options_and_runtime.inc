@@ -354,7 +354,11 @@ static zend_result king_server_http3_open_listener_socket(
         }
         int optval = 1;
 
-        fd = socket(cursor->ai_family, cursor->ai_socktype, cursor->ai_protocol);
+        int type = cursor->ai_socktype;
+#ifdef SOCK_CLOEXEC
+        type |= SOCK_CLOEXEC;
+#endif
+        fd = socket(cursor->ai_family, type, cursor->ai_protocol);
         if (fd < 0) {
             continue;
         }

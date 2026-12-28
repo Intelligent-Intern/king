@@ -35,7 +35,7 @@ static void king_ws_object_handlers_init(void)
         &std_object_handlers,
         sizeof(zend_object_handlers)
     );
-    king_ws_object_handlers.offset = XtOffsetOf(king_ws_object, std);
+    king_ws_object_handlers.offset = offsetof(king_ws_object, std);
     king_ws_object_handlers.free_obj = king_ws_object_free;
     king_ws_object_handlers.clone_obj = NULL;
     king_ce_ws_connection->create_object = king_ws_object_create;

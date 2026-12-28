@@ -213,7 +213,7 @@ static void king_inference_model_object_handlers_init(void)
         &std_object_handlers,
         sizeof(zend_object_handlers)
     );
-    king_inference_model_object_handlers.offset = XtOffsetOf(king_inference_model_object, std);
+    king_inference_model_object_handlers.offset = offsetof(king_inference_model_object, std);
     king_inference_model_object_handlers.free_obj = king_inference_model_object_free;
     king_inference_model_object_handlers.clone_obj = NULL;
     king_ce_inference_model->create_object = king_inference_model_object_create;
@@ -226,7 +226,7 @@ static void king_inference_stream_object_handlers_init(void)
         &std_object_handlers,
         sizeof(zend_object_handlers)
     );
-    king_inference_stream_object_handlers.offset = XtOffsetOf(king_inference_stream_object, std);
+    king_inference_stream_object_handlers.offset = offsetof(king_inference_stream_object, std);
     king_inference_stream_object_handlers.free_obj = king_inference_stream_object_free;
     king_inference_stream_object_handlers.clone_obj = NULL;
     king_ce_inference_stream->create_object = king_inference_stream_object_create;

@@ -124,7 +124,7 @@ static inline king_rtp_socket_object *
 php_king_rtp_socket_obj_from_zend(zend_object *obj)
 {
     return (king_rtp_socket_object *)
-        ((char*)obj - XtOffsetOf(king_rtp_socket_object, std));
+        ((char*)obj - offsetof(king_rtp_socket_object, std));
 }
 
 /* ── Internal API ───────────────────────────────────────────────────────── */

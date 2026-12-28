@@ -21,12 +21,14 @@ static bool king_tcp_attach_source(king_server_http3_lsquic_stream_state_t *s, i
                 type != SOCK_STREAM || king_server_http3_make_socket_nonblocking(fd) != SUCCESS) return false;
     }
     king_tcp_source *src = ecalloc(1, sizeof(*src));
-    src->bounded = S_ISREG(st.st_mode) || raw_length != UINT32_MAX;
-    if (!S_ISREG(st.st_mode) && src->bounded) remaining = raw_length;
+    src->regular_file = S_ISREG(st.st_mode);
+    src->bounded = src->regular_file || raw_length != UINT32_MAX;
+    if (!src->regular_file && src->bounded) remaining = raw_length;
     src->remaining = remaining;
     src->eof = src->bounded && !remaining;
     src->fd = fd;
     s->source = src;
+    s->tcp_peer->source_slots |= UINT64_C(1) << s->tcp_slot;
     s->tcp_deadline = king_server_http3_now_ms() + 60000;
     return true;
 }

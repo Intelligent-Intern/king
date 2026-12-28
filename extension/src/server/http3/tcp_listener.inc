@@ -16,6 +16,7 @@ typedef struct { zend_string *name; SSL_CTX *ctx; } king_tcp_host;
 typedef struct king_tcp_peer {
     king_tcp_server *server;
     struct king_http3_connection queue;
+    uint64_t source_slots;
     king_server_http3_lsquic_stream_state_t *streams[KING_HTTP3_MAX_STREAMS_PER_CONNECTION];
     SSL *ssl;
     BIO *net;
@@ -67,6 +68,7 @@ static king_server_http3_lsquic_stream_state_t *king_tcp_new_stream(king_tcp_pee
         s->runtime = runtime;
         s->connection = &p->queue;
         s->tcp_peer = p;
+        s->tcp_slot = i;
         s->tcp_deadline = king_server_http3_now_ms() + KING_SERVER_REQUEST_READ_TIMEOUT_MS;
         if (!p->next_stream_deadline) p->next_stream_deadline = s->tcp_deadline;
         s->request = &s->owned_request;
@@ -179,6 +181,7 @@ static void king_tcp_drop(king_tcp_peer *p)
     if (p->out) zend_string_release(p->out);
     SSL_free(p->ssl);
     BIO_free(p->net);
+    king_listener_forget(&p->server->runtime->readiness, p->fd);
     close(p->fd);
     efree(p);
 }
@@ -237,7 +240,11 @@ static bool king_tcp_open(king_server_http3_runtime_t *rt, const king_server_htt
     s->h2 = o->enable_h2;
     s->advertise = o->advertise_h3;
     s->runtime = rt;
-    s->fd = socket(rt->local_addr.ss_family, SOCK_STREAM, IPPROTO_TCP);
+    int type = SOCK_STREAM;
+#ifdef SOCK_CLOEXEC
+    type |= SOCK_CLOEXEC;
+#endif
+    s->fd = socket(rt->local_addr.ss_family, type, IPPROTO_TCP);
     int reuse = 1;
     if (s->fd < 0 || fcntl(s->fd, F_SETFD, FD_CLOEXEC) < 0 ||
         king_server_http3_make_socket_nonblocking(s->fd) != SUCCESS ||
@@ -261,10 +268,18 @@ static bool king_tcp_accept_peer(king_tcp_server *s)
     while (slot < KING_TCP_PEERS && s->peers[slot]) slot++;
     struct sockaddr_storage remote = {0};
     socklen_t remote_len = sizeof(remote);
+#if defined(__linux__) && defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
+    int fd = accept4(s->fd, (struct sockaddr *)&remote, &remote_len, SOCK_CLOEXEC | SOCK_NONBLOCK);
+#else
     int fd = accept(s->fd, (struct sockaddr *)&remote, &remote_len);
+    if (fd >= 0 && (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+            king_server_http3_make_socket_nonblocking(fd) != SUCCESS)) {
+        close(fd);
+        return true;
+    }
+#endif
     if (fd < 0) return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED;
-    if (slot == KING_TCP_PEERS || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
-        king_server_http3_make_socket_nonblocking(fd) != SUCCESS) { close(fd); return true; }
+    if (slot == KING_TCP_PEERS) { close(fd); return true; }
     /* HEADERS and DATA can occupy separate TLS records. Waiting for a
      * delayed ACK before sending the second record stalls a complete reply. */
     int one = 1;
@@ -443,6 +458,10 @@ static bool king_tcp_drive(king_tcp_peer *p, short events)
     return !p->closing || p->wire_len || BIO_ctrl_pending(p->net);
 }
 
+/* A stream only needs a separate descriptor when it relays a worker
+ * source. Walk those slots in the same order during collection and dispatch. */
+_Static_assert(KING_HTTP3_MAX_STREAMS_PER_CONNECTION <= 64, "source mask capacity");
+
 static unsigned king_tcp_pollfds(king_tcp_server *s, struct pollfd *fds, zend_long *wait)
 {
     fds[0] = (struct pollfd){.fd = s->fd, .events = POLLIN};
@@ -454,14 +473,19 @@ static unsigned king_tcp_pollfds(king_tcp_server *s, struct pollfd *fds, zend_lo
         short events = BIO_ctrl_get_write_guarantee(p->net) ? POLLIN : 0;
         if (p->wire_len || BIO_ctrl_pending(p->net)) events |= POLLOUT;
         fds[count++] = (struct pollfd){.fd = p->fd, .events = events};
-        for (unsigned j = 0; j < KING_HTTP3_MAX_STREAMS_PER_CONNECTION; j++) {
+        for (uint64_t mask = p->source_slots; mask; mask &= mask - 1) {
+            unsigned j = (unsigned)__builtin_ctzll(mask);
             king_server_http3_lsquic_stream_state_t *stream = p->streams[j];
             if (stream && stream->source) {
                 short wanted = king_tcp_source_wants_read(stream) ? POLLIN : 0;
 #ifdef KING_SERVER_HTTP_PARSER
                 if (stream->source->websocket && p->next_request) wanted |= POLLOUT;
 #endif
-                if (wanted) fds[count++] = (struct pollfd){.fd = stream->source->fd, .events = wanted};
+                if (!wanted) continue;
+                /* Regular files are always readable and cannot join epoll.
+                 * Keep one bounded read per tick, without a synthetic fd. */
+                if (stream->source->regular_file) *wait = 0;
+                else fds[count++] = (struct pollfd){.fd = stream->source->fd, .events = wanted};
             }
         }
         int64_t expiry = p->next_stream_deadline ? MIN(p->deadline, p->next_stream_deadline) : p->deadline;
@@ -478,7 +502,8 @@ static bool king_tcp_service(king_tcp_server *s, struct pollfd *fds)
         king_tcp_peer *p = s->peers[i];
         if (!p) continue;
         short events = fds[count++].revents;
-        for (unsigned j = 0; j < KING_HTTP3_MAX_STREAMS_PER_CONNECTION; j++) {
+        for (uint64_t mask = p->source_slots; mask; mask &= mask - 1) {
+            unsigned j = (unsigned)__builtin_ctzll(mask);
             king_server_http3_lsquic_stream_state_t *stream = p->streams[j];
             if (!stream || !stream->source) continue;
             bool read_source = king_tcp_source_wants_read(stream);
@@ -487,7 +512,7 @@ static bool king_tcp_service(king_tcp_server *s, struct pollfd *fds)
             write_source = stream->source->websocket && p->next_request;
 #endif
             if (!read_source && !write_source) continue;
-            short ready = fds[count++].revents;
+            short ready = stream->source->regular_file ? POLLIN : fds[count++].revents;
 #ifdef KING_SERVER_HTTP_PARSER
             if (write_source && (ready & POLLOUT) && !king_tcp_ws_flush(p)) p->failed = true;
 #endif

@@ -1,5 +1,6 @@
 """Loopback-only TLS/authority checks through real King PHP workers."""
 import hashlib
+import http.client
 import time
 import json
 import os
@@ -10,6 +11,52 @@ import ssl
 import subprocess as sp
 import sys
 import tempfile
+
+def exercise_listener(port, cert):
+    """Hold idle TLS peers while traffic moves between slots and bursts."""
+    ctx = ssl.create_default_context(cafile=str(cert))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.set_alpn_protocols(["http/1.1"])
+    request = f"GET / HTTP/1.1\r\nHost: one.test:{port}\r\n\r\n".encode()
+
+    def connect():
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        return ctx.wrap_socket(sock, server_hostname="one.test")
+
+    def receive(sock):
+        with http.client.HTTPResponse(sock) as response:
+            response.begin()
+            assert response.status == 200 and not response.will_close
+            assert response.read() == f"127.0.0.1 one.test:{port}".encode()
+
+    peers = []
+    try:
+        for _ in range(40):
+            peers.append(connect())
+        for i in range(48):
+            peer = peers[i % len(peers)]
+            peer.sendall(request)
+            receive(peer)
+        # Exercise a regular file while the socket set is still sparse.
+        data = bytes(range(256)) * 1024
+        (cert.parent / "content").write_bytes(data)
+        peers[0].sendall(request.replace(b"GET / ", b"GET /file "))
+        with http.client.HTTPResponse(peers[0]) as response:
+            response.begin()
+            assert response.status == 200 and response.read() == data
+        for peer in peers:
+            peer.sendall(request)
+        for peer in peers:
+            receive(peer)
+        for i in (0, 19, 39):
+            peers[i].close()
+            peers[i] = connect()
+            peers[i].sendall(request)
+            receive(peers[i])
+    finally:
+        for peer in peers:
+            peer.close()
+
 
 root = Path(__file__).resolve().parents[2]
 php = sys.argv[1]
@@ -95,6 +142,7 @@ return static function(array $request):array {
     proc = sp.Popen(command, env=env, stdout=sp.PIPE, stderr=sp.PIPE)
     try:
         assert proc.stdout.readline() == b"READY\n"
+        exercise_listener(port, tmp / "one.crt")
         for protocol in ("--http1.1", "--http2"):
             for name in ("one.test", "www.one.test", "two.test"):
                 args = ["/usr/bin/curl", "--noproxy", "*", "--max-time", "5", "-sS", protocol,

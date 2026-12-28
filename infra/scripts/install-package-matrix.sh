@@ -13,6 +13,7 @@ EOF
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/php-api.sh"
 ARCHIVE_PATH=""
 PHP_BINS_CSV="${PHP_BINS:-php}"
 
@@ -109,7 +110,7 @@ for php_bin in "${php_bins[@]}"; do
         exit 1
     fi
 
-    php_api="$("${php_config_bin}" --phpapi)"
+    php_api="$(king_php_api "$php_config_bin")"
     if [[ "${php_api}" != "${ARCHIVE_PHP_API}" ]]; then
         echo "Archive PHP API ${ARCHIVE_PHP_API} does not match ${php_bin} API ${php_api}." >&2
         echo "Build one release package per supported PHP/API combination and verify each archive against its matching runtime." >&2

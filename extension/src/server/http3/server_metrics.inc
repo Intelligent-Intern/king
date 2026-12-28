@@ -10,6 +10,20 @@ static void king_server_metric(const char *name, king_metric_type_t type, double
     king_telemetry_record_metric_internal(name, type, value, NULL);
 }
 
+static void king_listener_metrics(king_listener_poll *p)
+{
+#ifdef KING_ADAPTIVE_POLL
+    if (!king_server_metrics_enabled()) return;
+    if (p->promotions) king_server_metric("king.server.poll.contexts", KING_METRIC_TYPE_COUNTER, p->promotions);
+    if (p->pauses) king_server_metric("king.server.poll.pauses", KING_METRIC_TYPE_COUNTER, p->pauses);
+    if (p->failures) king_server_metric("king.server.poll.fallbacks", KING_METRIC_TYPE_COUNTER, p->failures);
+    if (p->additions) king_server_metric("king.server.poll.registrations", KING_METRIC_TYPE_COUNTER, p->additions);
+    p->promotions = p->pauses = p->failures = p->additions = 0;
+#else
+    (void)p;
+#endif
+}
+
 #if defined(OPENSSL_IS_BORINGSSL) && defined(SSL_GROUP_X25519_MLKEM768)
 /* CertificateVerify is sent before the peer confirms the handshake. Track
  * the actual signature separately from completed and resumed connections. */

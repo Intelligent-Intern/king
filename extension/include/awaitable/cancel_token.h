@@ -18,7 +18,7 @@ static inline king_cancel_token_object *
 php_king_cancel_token_obj_from_zend(zend_object *obj)
 {
     return (king_cancel_token_object *)
-        ((char*)obj - XtOffsetOf(king_cancel_token_object, std));
+        ((char*)obj - offsetof(king_cancel_token_object, std));
 }
 
 #endif /* KING_CANCEL_TOKEN_H */

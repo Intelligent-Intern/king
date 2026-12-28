@@ -1,0 +1,430 @@
+# King runtime and build guide
+
+## Choose a starting point
+
+- [Try the HTTPS example](../README.md#run-the-demo) with a local certificate and two PHP workers.
+- [Deploy a versioned container](dockerhub.md) with the native QUIC runtime bundled.
+- [Build from source](#build) to use the current code with your PHP toolchain.
+- [Install with PIE](#pie) using a tagged source package.
+
+For binary archives, match the PHP patch version used to build the package.
+An older runtime can lack symbols even when its PHP API number matches.
+On Ubuntu the packaged HTTPS listener also uses libhttp-parser2.9 and libnghttp2-14.
+The bundled runtime images include both libraries. Recreate containers after
+pulling an updated image.
+
+## Notify subscribers after an upload
+
+An upload handler on node A can notify a WebSocket subscriber on node B after King has stored the object. The optional [bucket watch adapter](../userland/bucket-watch/README.md) combines King's native filesystem writes and WebSocket handles with a shared PostgreSQL journal. Applications supply their existing authorization for each tenant and bucket.
+
+Send `POST /upload?bucket=inbox&object=example.txt` with an idempotency key. A subscriber to `/watch?bucket=inbox` receives an `object.available` message with the filename, storage key, size and cursor. After a disconnect, the subscriber can resume from its last applied cursor. The [cross-node test](../tests/realtime/test-bucket-watch.sh) runs both services concurrently and exercises broker backpressure.
+
+King brings the following into one extension:
+
+- QUIC, HTTP/1, HTTP/2, HTTP/3, TLS, streaming, cancellation, and upgrade flows
+- client and server APIs over explicit session and stream state
+- WebSocket and WebTransport-class realtime communication
+- Smart DNS / Semantic DNS for service discovery and routing
+- router and load-balancer control-plane configuration and policy
+- IIBIN for schema-defined native binary encoding and decoding
+- MCP public server handling over JSON-RPC stdio and Streamable HTTP
+- King-internal MCP peer calls, transfers, deadlines, and configured IIBIN payload contracts
+- XSLT 2.0/3.0 transformation hooks for XML standards and Schematron/SVRL pipelines through optional SaxonC runtime loading
+- real multi-backend object-store and CDN primitives
+- telemetry, metrics, tracing, and admin control surfaces
+- autoscaling, orchestration, and cluster-facing infrastructure hooks
+
+King is built for applications that need serious transport, state, and runtime
+control: edge services, realtime systems, AI backends, internal control planes,
+data-heavy platforms, and distributed application nodes that need native
+protocol behavior without leaving PHP.
+
+## Runtime Planes
+
+King does not treat async work as one generic promise layer.
+It separates the runtime into four clear planes so transport work, realtime
+work, remote control work, and fleet behavior do not collapse into one blurry
+"evented" abstraction.
+
+### 1. Realtime Plane
+
+The realtime plane is for long-lived interactive channels.
+This is where chat messages, presence updates, room state, small control
+messages, and other high-frequency bidirectional traffic belong.
+In King, that plane is built around WebSocket and IIBIN.
+WebSocket keeps the connection open and bidirectional.
+IIBIN gives that connection a compact, schema-defined binary message format.
+If an application needs to push many small messages quickly and keep both sides
+in sync, this is the right plane.
+
+### 2. Media And Transport Plane
+
+The media and transport plane is for session ownership, stream ownership,
+protocol state, transport reuse, and QUIC-aware behavior.
+This is where HTTP/1, HTTP/2, HTTP/3, QUIC, TLS, session tickets, stream
+lifecycle, cancellation, timeout, and polling logic live.
+The key idea is that a request is not always the same thing as a connection.
+King exposes `Session`, `Stream`, and protocol-specific transport paths because
+serious network software needs explicit control over the transport kernel under
+the application logic.
+
+### 3. Control Plane
+
+The control plane is for remote work that is not just "serve one response now".
+This is where MCP and the pipeline orchestrator live. King's public MCP server
+surface handles JSON-RPC stdio and Streamable HTTP requests for tools,
+resources, prompts, initialization, and ping. The internal MCP peer surface
+moves structured requests, uploads, downloads, deadlines, and cancellation
+between trusted King peers. IIBIN schemas for internal MCP calls are fixed on
+the connection config, not passed as mutable request-time switches.
+The orchestrator manages multi-step work, queue-backed execution, remote-worker
+execution, run snapshots, and restart-aware control flow.
+If work needs to continue beyond one request, move to another process, or be
+tracked as an explicit runtime job, it belongs here.
+
+### 4. State And Fleet Plane
+
+The state and fleet plane is for durable system behavior across many requests,
+nodes, and services.
+This is where the object store, CDN hooks, Semantic DNS, telemetry, autoscaling,
+and router or load-balancer policy surfaces fit.
+The object store holds artifacts and large state across local, distributed, and
+real cloud backends.
+Semantic DNS decides where traffic should go.
+Telemetry measures what the system is doing.
+Autoscaling reacts to that telemetry.
+This plane is what lets King operate as infrastructure instead of only as a
+request library.
+
+### Why This Model Matters
+
+This split keeps the system readable.
+Realtime messaging does not have to pretend it is a batch job.
+Transport code does not have to pretend it is business logic.
+Remote orchestration does not have to masquerade as a normal HTTP request.
+Fleet control does not have to hide inside random helper functions.
+
+The result is that PHP code can stay simple while the runtime underneath stays
+honest.
+An application can use the small surface when that is enough, and still drop
+into explicit session, stream, channel, control-plane, or fleet-plane behavior
+when the system actually needs it.
+
+## System Model
+
+King follows a few hard rules:
+
+- Configuration is explicit. A `King\Config` snapshot governs behavior.
+- State is explicit. A `King\Session` owns connection or listener state.
+- Streams are explicit. A `King\Stream` models bidirectional protocol work.
+- Responses are explicit. A `King\Response` models structured receive state.
+- Ownership is deterministic. Native resources are tied to PHP-visible handles.
+- The OO and procedural APIs are parallel surfaces over the same native kernels.
+- Security defaults stay conservative unless an operator explicitly loosens them.
+- Runtime policy beats convenience. There is no hidden global magic pool.
+- The target contract is not allowed to shrink just because the correct
+  implementation is harder. If a subsystem matters for v1, the work is to make
+  the stronger contract real, not to quietly redefine it downward.
+
+## Target Subsystems
+
+### Transport and Protocols
+
+King is intended to expose a native transport stack for:
+
+- QUIC transport
+- HTTP/1 request and response handling
+- HTTP/2 multiplexed transport
+- HTTP/3 over QUIC
+- TLS policy, certificate handling, and ticket reuse
+- cancellation, timeouts, retry policy, and streaming response control
+- upgrade-oriented flows such as WebSocket and related realtime protocols
+
+### Client and Server Runtime
+
+King targets symmetric client and server operation:
+
+- outbound request clients for protocol-specific and generic HTTP use
+- inbound listener and dispatch surfaces for server use
+- session-scoped protocol metadata
+- request and response streaming
+- early hints, upgrade, close, and control hooks
+- admin and operational control APIs
+
+### Discovery and Control Plane
+
+King includes a native control-plane model around:
+
+- Smart DNS and Semantic DNS service registration
+- topology awareness
+- route selection
+- router/loadbalancer backend discovery, configuration, and policy
+- mother-node or control-node coordination
+- policy-aware service discovery
+- control and telemetry endpoints
+
+### Data Plane
+
+King is also a data and protocol runtime:
+
+- IIBIN for schema-defined binary serialization
+- MCP for public JSON-RPC tool/resource/prompt servers and King-internal peer traffic
+- XSLT-backed XML transformation and validation pipelines for standards-heavy payloads
+- real multi-backend object-store primitives
+- CDN-oriented cache distribution hooks
+- pipeline orchestration for multi-step, recovery-aware workloads
+
+### Observability and Operations
+
+Operational visibility is a first-class concern:
+
+- OpenTelemetry-compatible tracing and metrics surfaces
+- health and status reporting
+- performance and component introspection
+- config policy enforcement
+- ticket, certificate, and reload lifecycle management
+- autoscaling and cluster integration hooks
+
+## Public Programming Model
+
+The core programming model is:
+
+- `King\Config` defines transport, protocol, security, and subsystem policy.
+- `King\Session` represents a live native runtime context.
+- `King\Stream` represents one unit of protocol work inside a session.
+- `King\Response` represents structured receive state for request flows.
+- `King\Client\*` and `King\Server\*` expose higher-level protocol roles.
+- `King\MCP`, `King\IIBIN`, `King\ObjectStore`,
+  `King\PipelineOrchestrator`, `King\Autoscaling`, and
+  `King\WebSocket\Connection` expose subsystem-specific runtime surfaces.
+- `King\RTP\Socket` exposes the native RTP/ICE-lite/DTLS-SRTP runtime as a
+  resource-backed OO surface.
+- `King\XSLT\Processor` and the procedural `king_xslt_*` functions expose the
+  SaxonC-backed XSLT runtime status and file transformation primitives.
+- `King\Inference`, `King\Inference\Model`, `King\Inference\Stream`, and the
+  procedural `king_inference_*` functions expose local quantized GGUF model
+  registration through a backend contract. King parses GGUF metadata and tensor
+  directories natively, `local` provides the current token-streaming runner
+  contract, and `king_native_cpu` exposes model structure, native tokenizer
+  lookup, paged KV-cache planning, public tensor views, bounded
+  dequantization, K-quant block decoding, first CPU tensor/vector math, and
+  a native mini-graph for embedding, RMSNorm, linear projection, RoPE, dot,
+  stack, softmax, weighted-sum context assembly, serializable KV state,
+  range-based KV attention, token selection from logits, scale, add steps, and
+  graph-backed native CPU token streaming without an external inference runtime.
+  Plain-text OpenAI-compatible chat requests on `king_native_cpu` now compile
+  validated `messages` into transient native CPU prompt/decode graphs instead
+  of requiring callers to provide `graph` or `graphs` manually, and
+  `stream=true` returns OpenAI-compatible Chat Completions SSE chunks from the
+  same native event stream.
+  `king_native_gpu` uses the same OpenAI streaming surface when GPU runtime
+  readiness admits the native prompt loop, while graph payloads stay on the
+  native stream contract.
+  Native graph streams are stateless by default; `king.inference_with_memory`
+  sets the php.ini baseline and `with_memory` opts into carrying graph result
+  state between decode steps. The LLM cache for that memory mode is also
+  disabled by default and becomes active only when both memory mode and
+  `king.inference_llm_cache_enable=1` are configured. The stream layer can emit
+  explicit OpenAI-compatible Chat
+  Completions chunks, and the HTTP helper can serve
+  `GET /v1/models`, `GET /v1/models/{model}`, `POST /v1/chat/completions`,
+  `POST /v1/responses`, legacy `POST /v1/completions`, and
+  `POST /v1/embeddings` through King server response arrays while broader
+  native layer coverage and quantized kernels are added. Omitted inference
+  backend config selects `king_native_cpu`; the runtime model primitive can
+  resolve the configured `auto|gpu|cpu` model profile, preferring
+  `gemma4:12b` when GPU use and a GPU GGUF artifact are configured, and
+  falling back to `gemma3:1b` for CPU. `gemma3:1b` is the compact King baseline:
+  useful for fast local preflight and smoke checks, but still expected to handle
+  simple chat, exact output, language following, small PHP/King snippets, and
+  basic local Coder help. Future fine-tuning keeps that baseline useful instead
+  of treating it as a disposable test model. The GPU path owns a CUDA context,
+  allocates device memory, uploads required weights, caches uploaded tensors,
+  and exposes token embedding row loading, native Q8_0 quantized matrix/vector,
+  device vector operations, a lazy F32 device KV-cache with device-to-device
+  slot writes, RMSNorm, RoPE, attention score, attention softmax, attention
+  value aggregation, FFN/SwiGLU, final output projection paths, bounded top-K
+  logits readback, and a decoder graph executor contract for the complete
+  token-decode op set. The executor also exposes a graph result envelope for
+  native GPU graph streams, carrying graph, terminal, and token-selection
+  metadata plus a graph execution plan that separates CUDA-device work from
+  host sampling after bounded logits readback. The first graph device op,
+  token embedding row loading, now executes through the CUDA embedding kernel;
+  the following RMSNorm op can run on that device vector through the CUDA
+  RMSNorm kernel, and the following Q8_0 linear projection can run through the
+  CUDA quantized matvec kernel. When the next graph op slices that linear
+  output for attention heads, the CUDA slice vector kernel runs. When that
+  slice feeds RoPE, the CUDA RoPE kernel rotates the head vector. The executor
+  also prepares the sibling K/V head path by running K and V projections,
+  slicing the first key/value head, and rotating the key slice before temporary
+  buffers are released. The contract still refuses to claim decoded token
+  output before full device execution results exist. The native GPU
+  prompt-loop admission path can
+  tokenize prompt text, build token-decode graphs, and validate those graphs
+  into result envelopes against the GPU executor without falling back to CPU
+  execution. The GPU
+  backend now uses the same native stream object contract as the CPU backend
+  for start events, native events, cancellation, metrics, and thermal
+  preflight/abort metadata, while OpenAI
+  text generation remains blocked until the full GPU decoder loop is ready.
+  GPU metadata exposes the remaining bridge explicitly: the remaining residual,
+  FFN, and logits device ops after the initial embedding/RMSNorm/linear/slice/
+  RoPE plus K/V head-preparation, KV-cache write, and KV-attention chain still
+  need execution and bounded logits results before the prompt loop may emit
+  decoded tokens.
+  Sampling stays CPU-side for the current native GPU
+  contract: the GPU narrows logits to bounded candidates, then the existing
+  deterministic token-selection policy applies temperature, top-k, top-p, and
+  seed handling without copying the full vocabulary logits back. Memory-enabled
+  native graph streams also
+  enforce an LLM-cache admission policy with a configurable disk-free floor and
+  webhook/MCP alert metadata. The process-runner path is explicit `local`
+  configuration.
+
+The procedural API exists for direct systems work and low-friction interop.
+The OO API exists for typed composition and long-lived application structure.
+Neither exists only as a thin wrapper around the other.
+
+## Design Priorities
+
+King optimizes for:
+
+- predictable ownership and teardown
+- native protocol semantics instead of generic adapter layers
+- typed error boundaries
+- config-driven behavior
+- minimal impedance between PHP code and native transport state
+- operator control over policy and security
+- compatibility with serious production environments
+
+## Architecture
+
+At a high level, the target architecture is:
+
+```text
+PHP Userland
+  -> procedural functions and OO classes
+
+PHP Extension Surface
+  -> arginfo, object handlers, resource handlers, exception hierarchy
+
+Native Subsystem Kernels
+  -> client, server, semantic DNS, IIBIN, MCP, object store, telemetry, etc.
+
+Configuration and Lifecycle Layer
+  -> defaults, ini, config snapshot, runtime policy, shutdown semantics
+
+External Backends
+  -> LSQUIC, BoringSSL, libcurl, kernel networking facilities
+```
+
+The important boundary is this:
+King is not supposed to look like "PHP calling random native helpers".
+It is supposed to look like one native system with a PHP-facing control surface.
+
+## Repository Map
+
+Core source areas:
+
+- [`extension/`](../extension/): PHP extension source, tests, headers, and build glue.
+  The public native header root is [`extension/include/`](../extension/include/)
+  and the active runtime source root is [`extension/src/`](../extension/src/).
+  See [`docs/source-layout.md`](./source-layout.md) for the subsystem layout
+  and bootstrap boundaries.
+- [`infra/scripts/`](../infra/scripts/): build, package, release, and local install scripts.
+- [`userland/flow-php/`](../userland/flow-php/): repository-local PHP adapters for streaming ETL, checkpointing, and King-backed pipeline orchestration.
+
+## Build
+
+To build the extension from source:
+
+```bash
+git clone --recurse-submodules https://github.com/Intelligent-Intern/king.git
+cd king
+./infra/scripts/build-extension.sh
+```
+
+For a fully runnable local release profile, including the pinned LSQUIC source
+bootstrap and release-profile staging, use:
+
+```bash
+cd king
+./infra/scripts/build-profile.sh release
+```
+
+The build path above bootstraps the pinned QUIC dependency checkout recorded in
+[`infra/scripts/lsquic-bootstrap.lock`](../infra/scripts/lsquic-bootstrap.lock).
+Do not replace it with ad hoc local LSQUIC/BoringSSL clones, local package
+manager paths, or unlocked source retries.
+Legacy Quiche build scripts, Cargo locks, and runtime binary fallbacks are no
+longer part of the active build or release contract.
+
+### macOS / Dev Dependency Paths
+
+The repository build must stay portable. macOS and other developer machines may
+use locally installed LSQUIC or BoringSSL, but those paths are passed through
+`pkg-config` or explicit environment variables. Homebrew/Cellar paths must
+stay local and must not be committed into build scripts, CI, or release assets.
+
+Preferred `pkg-config` shape:
+
+```bash
+export PKG_CONFIG_PATH="/path/to/lsquic/lib/pkgconfig:/path/to/boringssl/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+cd extension
+phpize
+./configure --enable-king --with-king-lsquic=yes --with-king-boringssl=yes
+make
+```
+
+Explicit environment override shape:
+
+```bash
+export KING_LSQUIC_CFLAGS="-I/path/to/lsquic/include"
+export KING_LSQUIC_LIBS="-L/path/to/lsquic/lib -llsquic"
+export KING_BORINGSSL_CFLAGS="-I/path/to/boringssl/include"
+export KING_BORINGSSL_LIBS="-L/path/to/boringssl/lib -lssl -lcrypto"
+cd extension
+phpize
+./configure --enable-king
+make
+```
+
+Root-directory overrides are also supported when a dependency has the expected
+`include` and `lib` layout:
+
+```bash
+export KING_LSQUIC_ROOT="/path/to/lsquic-prefix"
+export KING_BORINGSSL_ROOT="/path/to/boringssl-prefix"
+cd extension
+phpize
+./configure --enable-king
+make
+```
+
+PHP test runners (`extension/run-tests.php`, including local copies) and
+`extension/build/` are generated tooling, supplied by the installed PHP development
+package through `phpize`. They are kept out of Git and source releases; run the
+build before executing the PHPT suite. The build leaves the generated tools in
+place so `make test` and the repository test scripts use the matching PHP runner.
+
+The build entrypoint above is the repository build path.
+Canonical release-install verification then runs through
+`./infra/scripts/package-release.sh`, `./infra/scripts/install-package-matrix.sh`, and
+`./infra/scripts/container-smoke-matrix.sh`.
+See [the workflow matrix](../.github/workflows/ci.yml) for packaged PHP versions and [the polling measurements](listener-polling.md) for the PHP 8.6 source build.
+
+## PIE
+
+For releases with a [PIE](https://github.com/php/pie) source asset, run
+`pie install intelligent-intern/king-ext`. The package uses the following files:
+
+- root [`composer.json`](../composer.json) with `type = php-ext`
+- `build-path = extension`
+- a pre-packaged source asset built with
+  [`./infra/scripts/package-pie-source.sh`](../infra/scripts/package-pie-source.sh)
+
+That source asset is the important part. King cannot rely on the default
+repository ZIP for PIE because the pinned QUIC dependency bootstrap and
+package provenance have to travel with the source asset. The maintainer
+workflow runs through [`infra/scripts/package-pie-source.sh`](../infra/scripts/package-pie-source.sh)
+and the release install/smoke matrix scripts.

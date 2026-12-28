@@ -57,6 +57,7 @@ case "${PROFILE}" in
 esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/php-api.sh"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 EXT_DIR="${ROOT_DIR}/extension"
 LSQUIC_BOOTSTRAP_SCRIPT="${SCRIPT_DIR}/bootstrap-lsquic.sh"
@@ -220,7 +221,7 @@ resolve_php_toolchain() {
     fi
 
     runtime_api="$(php_runtime_api || true)"
-    config_api="$("${php_config_bin}" --phpapi 2>/dev/null || true)"
+    config_api="$(king_php_api "$php_config_bin")"
     phpize_reported_api="$(phpize_api || true)"
 
     if [[ -n "${runtime_api}" && -n "${config_api}" && -n "${phpize_reported_api}"

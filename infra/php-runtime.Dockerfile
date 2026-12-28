@@ -20,22 +20,32 @@ RUN --mount=type=bind,source=dist/docker-packages,target=/mnt/packages,readonly 
     test -n "${archive}"; \
     tar -xzf "${archive}" -C /opt/king/package --strip-components=1
 
-FROM ${PHP_BASE_IMAGE} AS runtime
+FROM ${PHP_BASE_IMAGE} AS assemble
 
+ARG TARGETARCH
 ARG PHP_VERSION
 ARG PHP_BASE_IMAGE
 ARG BUILD_DATE
 ARG VCS_REF
 ENV DEBIAN_FRONTEND=noninteractive
 
-LABEL org.opencontainers.image.title="king" \
-      org.opencontainers.image.description="King PHP extension runtime image" \
-      org.opencontainers.image.created="${BUILD_DATE}" \
-      org.opencontainers.image.revision="${VCS_REF}"
-
-RUN --mount=type=bind,source=infra/scripts/install-ubuntu-php-runtime.sh,target=/tmp/install-ubuntu-php-runtime.sh,readonly \
+RUN --mount=type=bind,source=dist/docker-packages,target=/mnt/packages,readonly \
+    --mount=type=bind,source=infra/scripts/install-ubuntu-php-runtime.sh,target=/tmp/install-ubuntu-php-runtime.sh,readonly \
     set -eux; \
-    /tmp/install-ubuntu-php-runtime.sh "${PHP_VERSION}"
+    if [ "$PHP_VERSION" = 8.6 ]; then \
+      apt-get -o Acquire::Retries=5 update; \
+      apt-get upgrade -y --no-install-recommends; \
+      apt-get install -y --no-install-recommends ca-certificates libcurl4t64 libonig5 libxml2 libssl3t64 libhttp-parser2.9 libnghttp2-14 libstdc++6 zlib1g libsodium23 tzdata; \
+      cli="/mnt/packages/cli86-linux-$TARGETARCH"; \
+      install -m755 "$cli/php" /usr/bin/php8.6; \
+      ln -s /usr/bin/php8.6 /usr/local/bin/php; \
+      mkdir -p /etc/php/8.6/cli/conf.d /king-root/usr/share/doc/php8.6; \
+      cp "$cli/php.ini-production" /etc/php/8.6/cli/php.ini; \
+      cp "$cli/LICENSE" /king-root/usr/share/doc/php8.6/copyright; \
+      php -r 'exit(PHP_ZTS || PHP_VERSION !== "8.6.1" ? 1 : 0);'; \
+    else \
+      /tmp/install-ubuntu-php-runtime.sh "$PHP_VERSION"; \
+    fi
 
 RUN mkdir -p /opt/king /workspace
 
@@ -45,23 +55,21 @@ COPY docs/iibin.md /opt/king/package/docs/IIBIN-MIGRATION.md
 ENV KING_LSQUIC_LIBRARY=/opt/king/package/runtime/liblsquic.so \
     LD_LIBRARY_PATH=/opt/king/package/runtime
 
-RUN printf '%s\n' \
-    'extension=/opt/king/package/modules/king.so' \
-    > "/etc/php/${PHP_VERSION}/cli/conf.d/zz-king.ini" \
-    # xsl depends on libgcrypt through libxslt; disable it in this runtime image
-    # so we can remove libgcrypt20 without startup warnings.
-    && if command -v phpdismod >/dev/null 2>&1; then phpdismod -v "${PHP_VERSION}" -s cli xsl || true; fi \
-    && rm -f /etc/php/${PHP_VERSION}/cli/conf.d/*xsl.ini /etc/php/${PHP_VERSION}/mods-available/xsl.ini \
-    && php -m | grep -qx 'king' \
-    && PHP_BIN=php /opt/king/package/bin/smoke.sh \
-    # Keep the runtime image immutable and drop packages carrying known CVEs
-    # that are not required after build-time provisioning.
-    && dpkg --remove --force-remove-essential --force-depends \
-        libgcrypt20 \
-        login \
-        passwd \
-        tar
+ARG KING_WITH_SQLITE=0
+RUN --mount=type=bind,source=infra/scripts/assemble-php-runtime.sh,target=/tmp/assemble,readonly \
+    /tmp/assemble "$PHP_VERSION" "$KING_WITH_SQLITE"
 
+FROM scratch
+ARG BUILD_DATE
+ARG VCS_REF
+LABEL org.opencontainers.image.title="king" \
+      org.opencontainers.image.description="King PHP extension runtime image" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.revision="${VCS_REF}"
+
+COPY --from=assemble /king-root/ /
+ENV KING_LSQUIC_LIBRARY=/opt/king/package/runtime/liblsquic.so \
+    LD_LIBRARY_PATH=/opt/king/package/runtime
 WORKDIR /workspace
-
+RUN php -d king.security_allow_config_override=1 /opt/king/package/bin/smoke.php
 CMD ["php", "-v"]
